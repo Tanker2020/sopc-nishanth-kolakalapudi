@@ -63,3 +63,6 @@ llvm.sh*
 # Python bytecode (test runners)
 __pycache__/
 *.pyc
+
+#class
+requirements/
