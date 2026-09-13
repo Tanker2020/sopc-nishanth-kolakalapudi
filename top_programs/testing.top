@@ -1,0 +1,6 @@
+main(){
+    var x;
+    x = 10;
+    output x;
+    return 0;
+}
