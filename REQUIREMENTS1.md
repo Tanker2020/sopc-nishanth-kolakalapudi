@@ -8,7 +8,7 @@
 
 These are the parser requirements for SOP’s new surface syntax: sequences (literals, indexing, length, slices), ranges and iteration, and lambdas. Each is one testable behavior; the last group of each section states what the parser deliberately leaves to later phases.
 
-The parser’s job is to recognize the forms and preserve enough parse-tree structure for later phases. It does not type-check, lower, or execute them.
+The parser’s job is to recognize the forms and produce a **concrete parse tree (CST)**: rule nodes plus token children (`[`, `]`, `,`, `:`, `=`, `;`, and so on). Dropping punctuation and building the compiler AST is a later deliverable. The parser does not type-check, lower, or execute the forms.
 
 
 | Feature                                                                               | Requirements |
@@ -19,6 +19,7 @@ The parser’s job is to recognize the forms and preserve enough parse-tree stru
 | [Numeric-range](#numeric-range-for) `for` · [Sequence](#sequence-for) `for`           | R19–R20      |
 | [Lambdas](#lambdas)                                                                   | R29–R38      |
 | [Across features](#across-features)                                                   | R39–R40      |
+| [Considered and rejected](#considered-and-rejected)                                   | —            |
 
 
 ---
@@ -82,37 +83,107 @@ x = s[:][:]...
 
 ## Precedence and associativity
 
-**R8.** Indexing and slicing are postfix forms. They bind as tightly as function application and tighter than every prefix form (`#`, `*` dereference, `&`, and the negative literal `-NUMBER`) and every binary operator (`*`, `/`, `+`, `-`, `>`, `==`, `!=`).
+**R8.** Indexing and slicing are postfix forms at the **same tightness** as function application and **as each other**. They are not ranked above or below calls, and they are not ranked against each other the way `*` is ranked above `+`. A mixed postfix chain associates left to right. A single `[…]` is an index or a slice by structure: no colon → index (R5), one colon → slice (R7). Lookahead on that colon picks the form; precedence does not. They bind tighter than every prefix form (`#`, `*` dereference, `&`, and the negative literal `-NUMBER`) and every binary operator (`*`, `/`, `+`, `-`, `>`, `==`, `!=`). That prefix/binary split is the one grammar order must enforce.
 
 
-| Input         | Parses as         |
-| ------------- | ----------------- |
-| `f(s)[1]`     | `(f(s))[1]`       |
-| `s[0][1]`     | `(s[0])[1]`       |
-| `s[0] + s[1]` | `(s[0]) + (s[1])` |
+| Input          | Parses as          |
+| -------------- | ------------------ |
+| `f(s)[1]`      | `(f(s))[1]`        |
+| `s[0][1]`      | `(s[0])[1]`        |
+| `s[0:1][2]`    | `(s[0:1])[2]`      |
+| `s[0][1:2]`    | `(s[0])[1:2]`      |
+| `s[0:1][2:3]`  | `(s[0:1])[2:3]`    |
+| `s[s[0]:s[1]]` | `s[(s[0]):(s[1])]` |
+| `*s[0]`        | `*(s[0])`          |
+| `&s[0][1]`     | `&((s[0])[1])`     |
+| `*f(s)[0]`     | `*((f(s))[0])`     |
+| `s[0] + s[1]`  | `(s[0]) + (s[1])`  |
+| `2 * s[0]`     | `2 * (s[0])`       |
+| `s[i + 1]`     | `s[(i + 1)]`       |
 
 
 **R9.** `#` is prefix. Because postfix binds tighter than prefix, `#s[0]` parses as `#(s[0])`, not `(#s)[0]`. This is the same rule as existing TOP `*p()`, which parses as `*(p())`. Explicit parentheses override this: `(#s)[0]` parses as an index whose base is a length.
 
 ## Parse structure
 
+These are CSTs. `=` is a token child of `assignStmt`, not the root. The left `expr` is the target; the right `expr` is the literal, index, slice, or length.
+
+### Literal CST
+
+**R10.** A sequence literal is one `expr` alternative whose children are the `'['` token, then zero or more element `expr`s separated by `','` tokens, then the `']'` token. Nested literals are nested `expr`s. Empty `[]` still has the two bracket tokens; it is not a node with no children. Assignment wrapping the literal is `assignStmt`, not `=`.
+
+`x = [1, 2];`
+
+```text
+assignStmt
+├── expr                  (variable)
+│   └── IDENTIFIER "x"
+├── '='
+├── expr                  (sequence literal)
+│   ├── '['
+│   ├── expr              (number)
+│   │   └── NUMBER "1"
+│   ├── ','
+│   ├── expr              (number)
+│   │   └── NUMBER "2"
+│   └── ']'
+└── ';'
+```
+
+`x = [];` is the same `assignStmt` shape with the right `expr` equal to `'['` then `']'` and no element `expr`s.
+
+### Index vs slice CST
+
+**R11.** An index is one postfix `expr` whose children are, in order: the base `expr`, `'['`, the index `expr`, `']'`. A slice is a different postfix `expr` whose children are the base `expr`, `'['`, an optional start `expr`, a required `':'` token, an optional end `expr`, and `']'`. The two are distinguishable in the CST because the colon token is a child of the slice and is not a child of the index. Chained postfix forms nest left-associatively (R8): the left child of the outer `expr` is another postfix `expr`.
+
+`s[0]` (index):
+
+```text
+expr                      (index)
+├── expr                  (variable)
+│   └── IDENTIFIER "s"
+├── '['
+├── expr                  (number)
+│   └── NUMBER "0"
+└── ']'
+```
+
+`s[0:1]` (slice):
+
+```text
+expr                      (slice)
+├── expr                  (variable)
+│   └── IDENTIFIER "s"
+├── '['
+├── expr                  (number)
+│   └── NUMBER "0"
+├── ':'
+├── expr                  (number)
+│   └── NUMBER "1"
+└── ']'
+```
+
+`s[:]` is a slice whose children are the base `expr`, `'['`, `':'`, `']'` (no start or end `expr`).
+
+### Length CST
+
+**R12.** A length is one prefix `expr` whose children are the `'#'` token and then the operand `expr`. Nested postfix and prefix forms nest according to R8 and R9, so `#s[0]` is a length whose operand is an index, not an index of a length.
+
+`#s[0]`:
+
+```text
+expr                      (length)
+├── '#'
+└── expr                  (index)
+    ├── expr              (variable)
+    │   └── IDENTIFIER "s"
+    ├── '['
+    ├── expr              (number)
+    │   └── NUMBER "0"
+    └── ']'
+```
 
 
-### Literal nodes
-
-**R10.** Each sequence literal yields one sequence-literal node whose children are, in order, the element expressions. Nested literals yield nested nodes. The empty literal `[]` yields a sequence-literal node with no children.
-
-### Index vs slice nodes
-
-**R11.** Each index expression yields one index node whose two children are, in order, the base and the index. Each slice expression yields one slice node whose children are the base and the optional start and end bounds. An index node is distinguishable from a slice node: the colon is not lost in the structure.
-
-> `s[0]` is an index. `s[0:1]` is a slice.
-
-
-
-### Length nodes
-
-**R12.** Each length expression yields one length node whose child is the operand. Nested postfix and prefix forms yield nested nodes according to R8 and R9.
 
 ## Non-goals (deferred to later phases)
 
@@ -170,7 +241,7 @@ for (e : &s) { x = e; }
 
 ### `..` is not an expression
 
-**R21.** `..` has no expression form. `x = 1 .. 5;` is a parse error. The neighboring accepted form is a range `for` header, e.g. `for (i : 1 .. 5) { x = i; }`.
+**R21.** `..` has no expression form, and cannot stand alone by itself. `x = 1 .. 5;` is a parse error. The neighboring accepted form is a range `for` header, e.g. `for (i : 1 .. 5) { x = i; }`.
 
 ### Loop body
 
@@ -182,15 +253,53 @@ for (e : &s) { x = e; }
 
 ## Parse structure
 
+These are CSTs. `for`, `(`, `:`, `..`, `by`, and `)` are token children. The body is a nested `statement`.
+
+### Range-for CST
+
+**R24.** A numeric-range `for` is one `statement` alternative whose children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the low `expr`, `'..'`, the high `expr`, an optional `'by'` plus stride `expr`, `')'`, and the body `statement`. Nested expressions and the body keep their own CSTs (R19).
+
+`for (i : 1 .. 5 by 2) { x = i; }`:
+
+```text
+statement                 (range-for)
+├── 'for'
+├── '('
+├── IDENTIFIER "i"
+├── ':'
+├── expr                  (number)
+│   └── NUMBER "1"
+├── '..'
+├── expr                  (number)
+│   └── NUMBER "5"
+├── 'by'
+├── expr                  (number)
+│   └── NUMBER "2"
+├── ')'
+└── statement             (block / assignment)
+```
+
+Without `by`, the `'by'` token and stride `expr` are absent; `'..'` is still present.
+
+### Sequence-for CST
+
+**R25.** A sequence `for` is one `statement` alternative whose children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the iterated `expr`, `')'`, and the body `statement`. It is distinguishable from a range-for in the CST because `'..'` is not a child. `for (e : &s)` has the iterated `expr` as a borrow (`'&'` plus `expr`), not a range.
+
+`for (e : s) { x = e; }`:
+
+```text
+statement                 (sequence-for)
+├── 'for'
+├── '('
+├── IDENTIFIER "e"
+├── ':'
+├── expr                  (variable)
+│   └── IDENTIFIER "s"
+├── ')'
+└── statement             (block / assignment)
+```
 
 
-### Range-for node
-
-**R24.** Each numeric-range `for` yields one range-for node whose children are, in order, the loop variable, the low expression, the high expression, the optional stride expression, and the body. Nested nodes follow R19.
-
-### Sequence-for node
-
-**R25.** Each sequence `for` yields one sequence-for node whose children are, in order, the loop variable, the iterated expression, and the body. A range-for node is distinguishable from a sequence-for node: the presence of `..` is not lost in the structure.
 
 ## Non-goals (deferred to later phases)
 
@@ -239,12 +348,48 @@ h = (x) => (y) => x + y;
 
 ## Parse structure
 
-**R34.** Each lambda yields one lambda node whose children are, in order, the parameter identifiers and the body expression. Nested lambdas yield nested nodes according to R33.
+These are CSTs. `'('`, `','`, `')'`, and `'=>'` are token children of the lambda `expr`.
 
-**R35.** A lambda node is distinguishable from a parenthesized expression and from a call. The `=>` token is not lost in the structure.
+**R34.** A lambda is one `expr` alternative whose children are, in order: `'('`, one or more `IDENTIFIER` parameters separated by `','` tokens, `')'`, `'=>'`, and the body `expr`. Nested lambdas nest according to R33: the body `expr` of the outer lambda is itself a lambda.
 
-> `(x) => x + 1` is a lambda.  
-> `((x) => x + 1)(5)` is a call whose callee is a parenthesized lambda.
+`(x) => x + 1`:
+
+```text
+expr                      (lambda)
+├── '('
+├── IDENTIFIER "x"
+├── ')'
+├── '=>'
+└── expr                  (additive)
+    ├── expr              (variable)
+    │   └── IDENTIFIER "x"
+    ├── '+'
+    └── expr              (number)
+        └── NUMBER "1"
+```
+
+**R35.** A lambda is distinguishable from a parenthesized expression and from a call because `'=>'` is a token child of the lambda `expr`. A parenthesized expression is `'('` `expr` `')'` with no `'=>'`. A call is a postfix `expr` with `'('` … `')'` after a callee `expr`.
+
+`(x) => x + 1` is a lambda (R34).
+
+`((x) => x + 1)(5)` is a call whose callee is a parenthesized lambda:
+
+```text
+expr                      (call)
+├── expr                  (paren)
+│   ├── '('
+│   ├── expr              (lambda)
+│   │   ├── '('
+│   │   ├── IDENTIFIER "x"
+│   │   ├── ')'
+│   │   ├── '=>'
+│   │   └── expr          (additive …)
+│   └── ')'
+├── '('
+├── expr                  (number)
+│   └── NUMBER "5"
+└── ')'
+```
 
 
 
@@ -269,3 +414,51 @@ h = (x) => (y) => x + y;
 **R39.** Programs that use the new SOP syntax are required only to parse. Failure in AST construction, name resolution, type checking, ownership, or code generation is expected in this deliverable.
 
 **R40.** Combining sequence syntax with lambdas and `for` is accepted whenever each subform is accepted, e.g. a lambda whose body is a sequence literal, or a `for` whose iterated expression is a slice. No extra restriction is imposed at parse time.
+
+---
+
+
+
+# Considered and rejected
+
+These are design alternatives looked at and dropped. They are not requirements.
+
+## Sequences
+
+**One rule for index and slice.** We considered `expr '[' expr? ':'? expr? ']'` so both `s[0]` and `s[lo:hi]` shared a single alternative. That rule also matches `s[0 1]` (two expressions, colon skipped) and yields one node type, so the colon is easy to lose. Dropped in favor of two alternatives (R5, R7, R11): index requires an expression and forbids a colon; slice requires a colon. ANTLR lookahead on that colon picks the derivation. We also considered giving indexing higher precedence than slicing; that is the wrong tool. Both are postfix at the same tightness as calls. The discriminator is structure, not the `*` vs `+` ladder.
+
+**A postfix loop instead of left recursion.** We considered `expr ('[' … ']')+` so `s[0][1]` would be one `expr` with a list of tails. That flattens the CST into a 2-D-looking form, which R5 rejects. Combining that `+` with left-recursive `expr` is worse: `s[0][1]` has two derivations (flat vs nested). Dropped. Chaining uses the same left recursion as `expr '(' … ')'` (`#funAppExpr`). `*` / `+` stay *inside* a construct (element lists, optional bounds), not around the `expr` being chained.
+
+**Sequence literal as a prefix operator.** `'[' (expr (',' expr)*)? ']'` starts with `[`, so it can look like `#s`. We considered classifying it as prefix. Dropped: `[1, 2]` is a primary (a value), like `NUMBER` or `(expr)`, not an operator applied to an operand. Indexing `s[0]` is the postfix operator that uses the same characters.
+
+**Length as postfix.** We considered C-like `s#`. The catalog rejects `x = s#`. Length stays prefix `#e` (R6), analogous to `*p`. Nested `##s` may parse as `#(#s)` and fail later as a type error.
+
+**Named bracket nonterminals.** We considered `leftBracket (expr (',' expr)*)? rightBracket` with parser rules for every punctuator. Dropped: `[` is a token, not a phrase. Existing TOP inlines `'('` `','` `';'`. Keywords and sticky multi-character ops (`for`, `=>`, `..`) still get named lexer tokens; punctuation need not.
+
+**Four top-level sequence features.** We considered separate requirement chapters for literals, indexing, length, and slices, each with its own precedence and non-goals. Dropped: `#s[0]` and `f(s)[1]` are shared (R8–R9). The four forms are subsections under one Sequences feature, matching the handout.
+
+## Ranges and iteration
+
+**A generic** `for`**, then ranges inside it.** We considered “first add looping, then add range syntax in the header.” Dropped: SOP does not add a general `for` that later grows a `..` clause. There are two headers (R19 vs R20). `..` is not a free expression (R21).
+
+**Loop variable as any** `expr`**.** Assignment is `expr '=' expr` because `*p = 1` must parse. We considered the same for `for (e : s)`. Dropped: `e` is a binding (a new name), like a parameter, not an l-value. `for (1 : s)` and `for (*p : s)` should fail to parse. `IDENTIFIER` only (R19–R20). Whether `s` is a sequence remains a non-goal (R26).
+
+`**..` as an expression.** We considered `e1 .. e2` anywhere, so `x = 1 .. 5` would parse. The catalog rejects that. Ranges exist only in a numeric `for` header.
+
+**Desugaring** `for` **in the parse tree.** We considered rewriting `for` to `while` (or ranges to calls) while walking the CST. Dropped: the CST must preserve `for` / `..` / `by` (R24–R25). Desugaring is AST work in a later deliverable.
+
+`**by` only special inside `for`.** We considered not making `by` a keyword so `var by;` keeps parsing. Dropped for a simpler grammar that matches `while` / `if` as keywords (R18). If an inherited test uses `by` as a name, we update it and record why (R28).
+
+## Lambdas
+
+**Block bodies and empty parameter lists.** We considered JS-style `(x) => { return x; }` and `() => 5`. The catalog rejects both. Body is an expression; at least one `IDENTIFIER` parameter (R30).
+
+**Unifying lambdas with parenthesized expressions.** We considered treating `(x) => x + 1` as a paren-expr plus a trailing `=>`. Dropped: that collides with calls and hides `=>` in the tree. Lambda is its own node (R35). A lambda used as a callee is parenthesized: `((x) => x + 1)(5)`.
+
+**Tighter lambda precedence.** We considered letting `=>` bind like `*` or `+`. Dropped: then `(x) => x + 1` would be `((x) => x) + 1`. Lowest precedence and right-associativity (R32–R33) make the catalog nested lambdas and `f(x) + y` bodies parse as intended.
+
+**CST-level lambda desugaring.** `ASTProgram::addFunction` is an AST hook. Rewriting lambdas to named functions in the parse tree would destroy the structure R34 requires. Dropped until a later deliverable.
+
+## Requirements vs implementation
+
+**ANTLR fragments in this file.** We considered writing R4 as `'[' (expr (',' expr)*)? ']'` inside the requirements. Dropped: this document specifies source behavior, not `TOP.g4`. The productions belong in the grammar (pillar (b)); tests evidence the R-rules.

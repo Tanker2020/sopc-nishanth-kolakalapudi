@@ -1,0 +1,697 @@
+#include "FrontEnd.h"
+#include "ParseError.h"
+#include "ParserHelper.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <sstream>
+#include <string>
+
+// Deliverable 1 parser tests. A TOP/SOP file is a `program`, not a bare
+// statement: wrap snippets in a function with a final `return`.
+//
+// When TOP.g4 is correct, Catch2 should report:
+//   73 test cases passed, 0 failed, 111 assertions passed.
+// A REQUIRE_FALSE is still a passing Catch2 test: the *program* is supposed
+// to be a parse error.
+//
+// Parser programs inside those assertions:
+//   41  REQUIRE(parsable(...))     — must parse (accept)
+//   20  REQUIRE_FALSE(parsable(...)) — must not parse (reject)
+//    3  REQUIRE_THROWS_*           — focused parse errors
+//   rest are CST substring checks on trees of programs that must parse
+//
+// Accept/reject use ParserHelper (CST only). Do not use FrontEnd::parse for
+// accepted SOP programs in this deliverable; that also runs ASTBuilder.
+// FrontEnd::parse is only for focused lexer/parser error messages.
+
+namespace {
+
+bool parsable(const char *program) {
+  std::stringstream stream(program);
+  return ParserHelper::is_parsable(stream);
+}
+
+std::string tree(const char *program) {
+  std::stringstream stream(program);
+  return ParserHelper::parsetree(stream);
+}
+
+} // namespace
+
+//////////////////////////////////////////////////////////////////////////////
+// Sequences: Literals (R1, R4, R10)
+//////////////////////////////////////////////////////////////////////////////
+
+TEST_CASE("SOP Parser: R4 catalog sequence literals accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() {
+        var s, t, a, x;
+        s = [1, 2*2, 3];
+        s = [];
+        s = [a, f(b), x + 1];
+        t = [[1, 42], [3]];
+        return 0;
+      }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 empty sequence literal accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x; x = []; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 nested sequence literals accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x; x = [[2], [3, 4]]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 nested empty sequence literal accepted",
+          "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x; x = [[], [3]]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 single-element sequence literal accepted",
+          "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x; x = [1]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 elements may be arithmetic, calls, indexes, slices, "
+          "length, parens",
+          "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() {
+        var x, s;
+        x = [1*3+4, 2 + 3, 4-5, f(b), s[0], s[1:2], #s, (1 + 2)];
+        return 0;
+      }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 trailing comma rejected; neighbor accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; x = [1, 2, ]; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; x = [1, 2]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 missing comma rejected; neighbor accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; x = [1 2]; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; x = [1, 2]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 double comma rejected; neighbor accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; x = [1,,2]; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; x = [1, 2]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 leading comma rejected; neighbor accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; x = [,1]; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; x = [1]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R4 missing closing bracket rejected; neighbor accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; x = [1, 2, 3; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; x = [1, 2, 3]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R10 CST of x = [1, 2]; keeps brackets and comma",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var x; x = [1, 2]; return 0; })");
+  REQUIRE(t.find("(assignStmt (expr x) = (expr [ (expr 1) , (expr 2) ]) ;)") !=
+          std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R10 CST of empty [] still has bracket tokens",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var x; x = []; return 0; })");
+  REQUIRE(t.find("(assignStmt (expr x) = (expr [ ]) ;)") != std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R10 CST nested literals are nested expr nodes",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var x; x = [[1], [2]]; return 0; })");
+  REQUIRE(t.find("(expr [ (expr [ (expr 1) ]) , (expr [ (expr 2) ]) ])") !=
+          std::string::npos);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Sequences: Indexing (R5, R11)
+//////////////////////////////////////////////////////////////////////////////
+
+TEST_CASE("SOP Parser: R5 indexing accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x, s, i; x = s[0]; x = s[i + 1]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R5 chained indexing accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = s[0][1]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R5 empty index s[] rejected; neighbor s[0] accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x, s; x = s[]; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = s[0]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R11 CST index has no colon", "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return s[0]; })");
+  REQUIRE(t.find("(expr (expr s) [ (expr 0) ])") != std::string::npos);
+  REQUIRE(t.find(":") == std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST chained index is left-associative",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return s[0][1]; })");
+  REQUIRE(t.find("(expr (expr (expr s) [ (expr 0) ]) [ (expr 1) ])") !=
+          std::string::npos);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Sequences: Slicing (R7, R11)
+//////////////////////////////////////////////////////////////////////////////
+
+TEST_CASE("SOP Parser: R7 all four slice forms accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() {
+        var x, s, lo, hi, i;
+        x = s[lo:hi];
+        x = s[i+1:];
+        x = s[:#s];
+        x = s[:];
+        return 0;
+      }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R7 chained slices accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = s[:][:]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R7 slice bounds may be slices (type error later)",
+          "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = s[s[1:2]:s[3:4]]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R7 three-component slice rejected; neighbor accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x, s; x = s[1:2:3]; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = s[1:2]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R7 double colon rejected; neighbor s[:] accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x, s; x = s[::]; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = s[:]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R11 CST slice keeps colon; index neighbor has none",
+          "[SOP Parser]") {
+  std::string slice = tree(R"(main() { var s; return s[0:1]; })");
+  REQUIRE(slice.find("(expr (expr s) [ (expr 0) : (expr 1) ])") !=
+          std::string::npos);
+
+  std::string index = tree(R"(main() { var s; return s[0]; })");
+  REQUIRE(index.find("(expr (expr s) [ (expr 0) ])") != std::string::npos);
+  REQUIRE(index.find(":") == std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R11 CST omitted-bound slice s[:]", "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return s[:]; })");
+  REQUIRE(t.find("(expr (expr s) [ : ])") != std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST slice then index is left-associative",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return s[0:1][2]; })");
+  REQUIRE(t.find("(expr (expr (expr s) [ (expr 0) : (expr 1) ]) [ (expr 2) ])") !=
+          std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST index then slice is left-associative",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return s[0][1:2]; })");
+  REQUIRE(t.find("(expr (expr (expr s) [ (expr 0) ]) [ (expr 1) : (expr 2) ])") !=
+          std::string::npos);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Sequences: Length (R2, R6, R9, R12)
+//////////////////////////////////////////////////////////////////////////////
+
+TEST_CASE("SOP Parser: R6 length accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = #s; x = #(s[1:3]); x = #(1+3); return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R2 ## lexes as two # tokens and nested length parses",
+          "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = ##s; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R6 postfix s# rejected; neighbor #s accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x, s; x = s#; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = #s; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R6 length without operand rejected; neighbor #s accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; x = #; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x, s; x = #s; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R9 CST #s[0] is length of index, not index of length",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return #s[0]; })");
+  REQUIRE(t.find("(expr # (expr (expr s) [ (expr 0) ]))") != std::string::npos);
+  REQUIRE(t.find("(expr (expr # (expr s)) [ (expr 0) ])") == std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R9 CST (#s)[0] is index of parenthesized length",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return (#s)[0]; })");
+  REQUIRE(t.find("(expr (expr ( (expr # (expr s)) )) [ (expr 0) ])") !=
+          std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R12 CST length node is # then operand", "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return #s; })");
+  REQUIRE(t.find("(expr # (expr s))") != std::string::npos);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Sequences: precedence, associativity, index-vs-slice (R8, R11)
+//////////////////////////////////////////////////////////////////////////////
+
+TEST_CASE("SOP Parser: R8 CST f(s)[1] is index of call", "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return f(s)[1]; })");
+  REQUIRE(t.find("(expr (expr (expr f) ( (expr s) )) [ (expr 1) ])") !=
+          std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST *s[0] is deref of index", "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return *s[0]; })");
+  REQUIRE(t.find("(expr * (expr (expr s) [ (expr 0) ]))") != std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST &s[0][1] is borrow of chained index",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return &s[0][1]; })");
+  REQUIRE(t.find("(expr & (expr (expr (expr s) [ (expr 0) ]) [ (expr 1) ]))") !=
+          std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST *f(s)[0] is deref of index of call",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return *f(s)[0]; })");
+  REQUIRE(t.find("(expr * (expr (expr (expr f) ( (expr s) )) [ (expr 0) ]))") !=
+          std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST s[0] + s[1] indexes are operands of add",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return s[0] + s[1]; })");
+  REQUIRE(t.find("(expr (expr (expr s) [ (expr 0) ]) + (expr (expr s) [ "
+                 "(expr 1) ]))") != std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST 2 * s[0] is mul of index, not index of mul",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return 2 * s[0]; })");
+  REQUIRE(t.find("(expr (expr 2) * (expr (expr s) [ (expr 0) ]))") !=
+          std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST s[i + 1] add is inside the index",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s, i; return s[i + 1]; })");
+  REQUIRE(t.find("(expr (expr s) [ (expr (expr i) + (expr 1)) ])") !=
+          std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST s[s[0]:s[1]] indexes are slice bounds",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return s[s[0]:s[1]]; })");
+  REQUIRE(t.find("(expr (expr s) [ (expr (expr s) [ (expr 0) ]) : (expr "
+                 "(expr s) [ (expr 1) ]) ])") != std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R8 CST s[0:1][2:3] chained slices left-assoc",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { var s; return s[0:1][2:3]; })");
+  REQUIRE(t.find("(expr (expr (expr s) [ (expr 0) : (expr 1) ]) [ (expr 2) : "
+                 "(expr 3) ])") != std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R13 untyped operands still parse", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x, f; x = #f; x = [1][true]; return 0; }
+    )"));
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Sequences: other malformed programs with focused parser errors
+//////////////////////////////////////////////////////////////////////////////
+
+TEST_CASE("SOP Parser: missing ] is a focused parse error", "[SOP Parser]") {
+  std::stringstream stream;
+  stream << R"(
+      main() { var x; x = [1, 2; return 0; }
+    )";
+  REQUIRE_THROWS_WITH(FrontEnd::parse(stream),
+                      Catch::Matchers::ContainsSubstring("]"));
+}
+
+TEST_CASE("SOP Parser: trailing comma is a focused parse error",
+          "[SOP Parser]") {
+  std::stringstream stream;
+  stream << R"(
+      main() { var x; x = [1, 2, ]; return 0; }
+    )";
+  REQUIRE_THROWS_AS(FrontEnd::parse(stream), ParseError);
+}
+
+TEST_CASE("SOP Parser: s# is a focused parse error", "[SOP Parser]") {
+  std::stringstream stream;
+  stream << R"(
+      main() { var x, s; x = s#; return 0; }
+    )";
+  REQUIRE_THROWS_AS(FrontEnd::parse(stream), ParseError);
+}
+
+TEST_CASE("SOP Parser: R1 unmatched closing bracket rejected", "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; x = 1, 2]; return 0; }
+    )"));
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Numeric-range for loops (R16–R19, R21–R24)
+//////////////////////////////////////////////////////////////////////////////
+
+TEST_CASE("SOP Parser: R19 catalog numeric-range for accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() {
+        var x, hi, lo;
+        for (i : min() .. hi) { x = i; }
+        for (i : lo .. hi by 2*f()) { x = i; }
+        return 0;
+      }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R19 range for without by accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x; for (i : 1 .. 5) { x = i; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R19 range for with by accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x; for (i : 1 .. 5 by 2) { x = i; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R22 range for body may be a single assignment",
+          "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x; for (i : 1 .. 5) x = i; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R19 second by rejected; neighbor one by accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; for (i : 1 .. 5 by 2 by 3) { x = i; } return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; for (i : 1 .. 5 by 2) { x = i; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R19 non-identifier loop variable rejected; neighbor "
+          "accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x, p; for (1 : 1 .. 5) { x = 1; } return 0; }
+    )"));
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x, p; for (*p : 1 .. 5) { x = 1; } return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; for (i : 1 .. 5) { x = i; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R21 .. as expression rejected; neighbor range-for "
+          "accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; x = 1 .. 5; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; for (i : 1 .. 5) { x = i; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R22 nested return in for rejected; neighbor assignment "
+          "body accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { for (i : 1 .. 5) { return i; } return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; for (i : 1 .. 5) { x = i; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R24 CST range-for keeps .. and optional by",
+          "[SOP Parser]") {
+  std::string withBy =
+      tree(R"(main() { var x; for (i : 1 .. 5 by 2) { x = i; } return 0; })");
+  REQUIRE(withBy.find("..") != std::string::npos);
+  REQUIRE(withBy.find("by") != std::string::npos);
+  REQUIRE(withBy.find("(expr 1)") != std::string::npos);
+  REQUIRE(withBy.find("(expr 5)") != std::string::npos);
+  REQUIRE(withBy.find("(expr 2)") != std::string::npos);
+
+  std::string noBy =
+      tree(R"(main() { var x; for (i : 1 .. 5) { x = i; } return 0; })");
+  REQUIRE(noBy.find("..") != std::string::npos);
+  REQUIRE(noBy.find("by") == std::string::npos);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Sequence for loops (R20, R25)
+//////////////////////////////////////////////////////////////////////////////
+
+TEST_CASE("SOP Parser: R20 catalog sequence for accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() {
+        var x, s;
+        for (e : s) { x = e; }
+        for (e : &s) { x = e; }
+        return 0;
+      }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R20 sequence for over a slice accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x, s; for (e : s[1:3]) { x = e; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R20 non-identifier loop variable rejected; neighbor "
+          "accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x, s; for (1 : s) { x = 1; } return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x, s; for (e : s) { x = e; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R25 CST sequence-for has no ..", "[SOP Parser]") {
+  std::string t =
+      tree(R"(main() { var x, s; for (e : s) { x = e; } return 0; })");
+  REQUIRE(t.find("for") != std::string::npos);
+  REQUIRE(t.find("..") == std::string::npos);
+  REQUIRE(t.find("(expr s)") != std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R25 CST for (e : &s) iterated expr is a borrow",
+          "[SOP Parser]") {
+  std::string t =
+      tree(R"(main() { var x, s; for (e : &s) { x = e; } return 0; })");
+  REQUIRE(t.find("(expr & (expr s))") != std::string::npos);
+  REQUIRE(t.find("..") == std::string::npos);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Lambdas (R29–R35)
+//////////////////////////////////////////////////////////////////////////////
+
+TEST_CASE("SOP Parser: R30 catalog lambdas accepted", "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() {
+        var f, g, h;
+        f = (x) => x + 1;
+        g = (x, y) => f(x) + y;
+        h = (x) => (y) => x + y;
+        return 0;
+      }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R30 single-, multi-, and nested-parameter lambdas "
+          "accepted",
+          "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() {
+        var f, g, h;
+        f = (x) => x;
+        g = (x, y, z) => x + y + z;
+        h = (x) => (y) => (z) => x;
+        return 0;
+      }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R31 parenthesized lambda as callee accepted",
+          "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var x; x = ((x) => x + 1)(5); return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R30 empty parameter list rejected; neighbor accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var f; f = () => 5; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var f; f = (x) => 5; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R30 block body rejected; neighbor expression body "
+          "accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var f; f = (x) => { return x; }; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var f; f = (x) => x; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R33 ((x) => x) => y rejected; neighbor nested lambda "
+          "accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var f; f = ((x) => x) => y; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var f; f = (x) => (y) => x; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R34 CST lambda keeps => and body is additive",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { return (x) => x + 1; })");
+  REQUIRE(t.find("=>") != std::string::npos);
+  REQUIRE(t.find("(expr (expr x) + (expr 1))") != std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R32 CST (x) => x + 1 body includes add", "[SOP Parser]") {
+  std::string t = tree(R"(main() { return (x) => x + 1; })");
+  const bool compact =
+      t.find("(expr (x) => (expr (expr x) + (expr 1)))") != std::string::npos;
+  const bool spaced =
+      t.find("(expr ( x ) => (expr (expr x) + (expr 1)))") != std::string::npos;
+  REQUIRE((compact || spaced));
+}
+
+TEST_CASE("SOP Parser: R33 CST nested lambda is right-associative",
+          "[SOP Parser]") {
+  std::string t = tree(R"(main() { return (x) => (y) => x + y; })");
+  REQUIRE(t.find("=>") != std::string::npos);
+  // Outer body is itself a lambda (second => appears inside the first body).
+  auto first = t.find("=>");
+  REQUIRE(first != std::string::npos);
+  REQUIRE(t.find("=>", first + 1) != std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R35 CST lambda-vs-call: ((x) => x + 1)(5) is a call",
+          "[SOP Parser]") {
+  std::string call = tree(R"(main() { return ((x) => x + 1)(5); })");
+  REQUIRE(call.find("=>") != std::string::npos);
+  REQUIRE(call.find("(expr 5)") != std::string::npos);
+
+  std::string lambda = tree(R"(main() { return (x) => x + 1; })");
+  REQUIRE(lambda.find("=>") != std::string::npos);
+  REQUIRE(lambda.find("(expr 5)") == std::string::npos);
+}
