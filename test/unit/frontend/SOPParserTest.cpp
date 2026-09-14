@@ -473,10 +473,24 @@ TEST_CASE("SOP Parser: R19 range for with by accepted", "[SOP Parser]") {
     )"));
 }
 
-TEST_CASE("SOP Parser: R22 range for body may be a single assignment",
+TEST_CASE("SOP Parser: R22 bare assignment body rejected; block neighbor "
+          "accepted",
           "[SOP Parser]") {
-  REQUIRE(parsable(R"(
+  REQUIRE_FALSE(parsable(R"(
       main() { var x; for (i : 1 .. 5) x = i; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x; for (i : 1 .. 5) { x = i; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R22 bare output body rejected; block neighbor accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { for (i : 1 .. 5) output i; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { for (i : 1 .. 5) { output i; } return 0; }
     )"));
 }
 
@@ -515,8 +529,8 @@ TEST_CASE("SOP Parser: R21 .. as expression rejected; neighbor range-for "
     )"));
 }
 
-TEST_CASE("SOP Parser: R22 nested return in for rejected; neighbor assignment "
-          "body accepted",
+TEST_CASE("SOP Parser: R22 return inside for block rejected; neighbor block "
+          "accepted",
           "[SOP Parser]") {
   REQUIRE_FALSE(parsable(R"(
       main() { for (i : 1 .. 5) { return i; } return 0; }
@@ -594,7 +608,7 @@ TEST_CASE("SOP Parser: R25 CST for (e : &s) iterated expr is a borrow",
 // Lambdas (R29–R35)
 //////////////////////////////////////////////////////////////////////////////
 
-TEST_CASE("SOP Parser: R30 catalog lambdas accepted", "[SOP Parser]") {
+TEST_CASE("SOP Parser: R31 catalog lambdas accepted", "[SOP Parser]") {
   REQUIRE(parsable(R"(
       main() {
         var f, g, h;
@@ -606,7 +620,7 @@ TEST_CASE("SOP Parser: R30 catalog lambdas accepted", "[SOP Parser]") {
     )"));
 }
 
-TEST_CASE("SOP Parser: R30 single-, multi-, and nested-parameter lambdas "
+TEST_CASE("SOP Parser: R31 single-, multi-, and nested-parameter lambdas "
           "accepted",
           "[SOP Parser]") {
   REQUIRE(parsable(R"(
@@ -620,14 +634,14 @@ TEST_CASE("SOP Parser: R30 single-, multi-, and nested-parameter lambdas "
     )"));
 }
 
-TEST_CASE("SOP Parser: R31 parenthesized lambda as callee accepted",
+TEST_CASE("SOP Parser: R32 parenthesized lambda as callee accepted",
           "[SOP Parser]") {
   REQUIRE(parsable(R"(
       main() { var x; x = ((x) => x + 1)(5); return 0; }
     )"));
 }
 
-TEST_CASE("SOP Parser: R30 empty parameter list rejected; neighbor accepted",
+TEST_CASE("SOP Parser: R31 empty parameter list rejected; neighbor accepted",
           "[SOP Parser]") {
   REQUIRE_FALSE(parsable(R"(
       main() { var f; f = () => 5; return 0; }
@@ -637,7 +651,7 @@ TEST_CASE("SOP Parser: R30 empty parameter list rejected; neighbor accepted",
     )"));
 }
 
-TEST_CASE("SOP Parser: R30 block body rejected; neighbor expression body "
+TEST_CASE("SOP Parser: R31 block body rejected; neighbor expression body "
           "accepted",
           "[SOP Parser]") {
   REQUIRE_FALSE(parsable(R"(
@@ -648,7 +662,7 @@ TEST_CASE("SOP Parser: R30 block body rejected; neighbor expression body "
     )"));
 }
 
-TEST_CASE("SOP Parser: R33 ((x) => x) => y rejected; neighbor nested lambda "
+TEST_CASE("SOP Parser: R34 ((x) => x) => y rejected; neighbor nested lambda "
           "accepted",
           "[SOP Parser]") {
   REQUIRE_FALSE(parsable(R"(
@@ -659,14 +673,14 @@ TEST_CASE("SOP Parser: R33 ((x) => x) => y rejected; neighbor nested lambda "
     )"));
 }
 
-TEST_CASE("SOP Parser: R34 CST lambda keeps => and body is additive",
+TEST_CASE("SOP Parser: R35 CST lambda keeps => and body is additive",
           "[SOP Parser]") {
   std::string t = tree(R"(main() { return (x) => x + 1; })");
   REQUIRE(t.find("=>") != std::string::npos);
   REQUIRE(t.find("(expr (expr x) + (expr 1))") != std::string::npos);
 }
 
-TEST_CASE("SOP Parser: R32 CST (x) => x + 1 body includes add", "[SOP Parser]") {
+TEST_CASE("SOP Parser: R33 CST (x) => x + 1 body includes add", "[SOP Parser]") {
   std::string t = tree(R"(main() { return (x) => x + 1; })");
   const bool compact =
       t.find("(expr (x) => (expr (expr x) + (expr 1)))") != std::string::npos;
@@ -675,7 +689,7 @@ TEST_CASE("SOP Parser: R32 CST (x) => x + 1 body includes add", "[SOP Parser]") 
   REQUIRE((compact || spaced));
 }
 
-TEST_CASE("SOP Parser: R33 CST nested lambda is right-associative",
+TEST_CASE("SOP Parser: R34 CST nested lambda is right-associative",
           "[SOP Parser]") {
   std::string t = tree(R"(main() { return (x) => (y) => x + y; })");
   REQUIRE(t.find("=>") != std::string::npos);
@@ -685,7 +699,7 @@ TEST_CASE("SOP Parser: R33 CST nested lambda is right-associative",
   REQUIRE(t.find("=>", first + 1) != std::string::npos);
 }
 
-TEST_CASE("SOP Parser: R35 CST lambda-vs-call: ((x) => x + 1)(5) is a call",
+TEST_CASE("SOP Parser: R36 CST lambda-vs-call: ((x) => x + 1)(5) is a call",
           "[SOP Parser]") {
   std::string call = tree(R"(main() { return ((x) => x + 1)(5); })");
   REQUIRE(call.find("=>") != std::string::npos);

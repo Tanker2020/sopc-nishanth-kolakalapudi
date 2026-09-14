@@ -82,6 +82,8 @@ statement : blockStmt
     | assignStmt
     | whileStmt
     | ifStmt
+    | rangeForStmt
+    | seqForStmt
     | outputStmt
     | errorStmt
     | caseStmt
@@ -94,6 +96,12 @@ blockStmt : '{' (statement*) '}' ;
 whileStmt : KWHILE '(' expr ')' statement ;
 
 ifStmt : KIF '(' expr ')' statement (KELSE statement)? ;
+
+// SOP iteration: loop variable is IDENTIFIER only; body is blockStmt only (R22).
+// Range vs sequence forms share "for (id : expr"; lookahead on .. vs ) picks the rule via ALL(*).
+rangeForStmt : KFOR '(' IDENTIFIER ':' expr KDOTDOT expr (KBY expr)? ')' blockStmt ;
+
+seqForStmt : KFOR '(' IDENTIFIER ':' expr ')' blockStmt ;
 
 outputStmt : KOUTPUT expr ';'  ;
 
@@ -140,6 +148,8 @@ KERROR  : 'error' ;
 KTYPE   : 'type' ;
 KCASE   : 'case' ;
 KOF     : 'of' ;
+KFOR    : 'for' ;
+KBY     : 'by' ;
 
 // Excluded keywords: reserved so their use is a clear parse error, not silently
 // treated as an identifier. TOP has no null.
@@ -147,6 +157,7 @@ KNULL	: 'null' ;
 
 // TOP operator tokens (must precede SUB so maximal-munch applies)
 ARROW   : '->' ;
+KDOTDOT : '..' ;
 
 // Constructor/type identifiers must begin with an uppercase letter.
 // CONID must precede IDENTIFIER so ANTLR4 assigns uppercase-starting words
