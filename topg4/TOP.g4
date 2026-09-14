@@ -30,7 +30,15 @@ nameDeclaration : IDENTIFIER ;
 
 // Expressions in TOP are ordered to capture precedence.
 // We adopt the C convention that orders operators as:
-//   postfix, unary, multiplicative, additive, relational, and equality 
+//   postfix, unary, multiplicative, additive, relational, and equality
+//
+// SOP sequences: index and slice are postfix (same tightness as calls).
+// Length '#' is prefix (same tightness as * and &). Sequence literals are
+// primaries, not postfix; they share '[' ']' with index/slice but fire only
+// at the start of an expr (like '(' expr ')').
+//
+// Index vs slice share FIRST '{' '[' '}' after a left expr. They are not
+// ranked by precedence: index forbids a colon, slice requires one.
 //
 // NB: # creates rule label that can be accessed in visitor
 //
@@ -39,12 +47,15 @@ nameDeclaration : IDENTIFIER ;
 // means that we have some complex rules here that might otherwise
 // be separated out, e.g., funAppExpr, and that we can't factor out
 // other useful concepts, e.g., defining a rule for the subset of
-// expressions that can be used as an l-value.  We prefer a clean 
+// expressions that can be used as an l-value.  We prefer a clean
 // grammar, which simplifies AST construction, and work around these
 // issues elsewhere in the compiler, e.g.,  introducing an assignable expr
-// weeding pass. 
+// weeding pass.
 //
 expr : expr '(' (expr (',' expr)*)? ')' 	#funAppExpr
+     | expr '[' expr ']'			#indexExpr
+     | expr '[' expr? ':' expr? ']'		#sliceExpr
+     | '#' expr					#lengthExpr
      | '*' expr 				#deRefExpr
      | SUB NUMBER				#negNumber
      | '&' expr					#refExpr
@@ -58,6 +69,7 @@ expr : expr '(' (expr (',' expr)*)? ')' 	#funAppExpr
      | NUMBER					#numExpr
      | KINPUT					#inputExpr
      | KALLOC expr				#allocExpr
+     | '[' (expr (',' expr)*)? ']'		#seqLitExpr
      | '(' expr ')'				#parenExpr
 ;
 
