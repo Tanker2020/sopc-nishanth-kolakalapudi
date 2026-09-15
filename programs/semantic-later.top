@@ -1,0 +1,8 @@
+// Parses, but is intended to fail later semantic analysis (Deliverable 1).
+// #1 takes the length of an integer; for (e : 1) iterates a non-sequence.
+main() {
+  var x;
+  x = #1;
+  for (e : 1) { x = e; }
+  return x;
+}

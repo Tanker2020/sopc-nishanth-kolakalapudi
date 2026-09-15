@@ -15,10 +15,10 @@ The parser’s job is to recognize the forms and produce a **concrete parse tree
 | ------------------------------------------------------------------------------------- | ------------ |
 | [Sequences](#sequences-literals-indexing-length-slices)                               | R1–R15       |
 | [Literals](#literals) · [Indexing](#indexing) · [Length](#length) · [Slices](#slices) | R4–R7        |
-| [Ranges and iteration](#ranges-and-iteration)                                         | R16–R28      |
+| [Ranges and iteration](#ranges-and-iteration)                                         | R16–R27      |
 | [Numeric-range](#numeric-range-for) `for` · [Sequence](#sequence-for) `for`           | R19–R20      |
-| [Lambdas](#lambdas)                                                                   | R29–R38      |
-| [Across features](#across-features)                                                   | R39–R40      |
+| [Lambdas](#lambdas)                                                                   | R28–R37      |
+| [Across features](#across-features)                                                   | R38–R39      |
 | [Considered and rejected](#considered-and-rejected)                                   | —            |
 
 
@@ -44,7 +44,7 @@ The parser’s job is to recognize the forms and produce a **concrete parse tree
 
 ### Literals
 
-**R4.** A sequence literal is an expression of the form `[e1, e2, …, en]` for *n* ≥ 0. Elements are comma-separated expressions. There is no trailing-comma form; `[1, 2, ]` is a parse error. The empty literal `[]` is accepted. Either element may be any expression, including calls, arithmetic, nested sequence literals, indexing, slices, length, and parenthesized expressions.
+**R4.** A sequence literal is an expression of the form `[e1, e2, …, en]` for *n* ≥ 0. Elements are comma-separated expressions. There is no trailing-comma form; `[1, 2, ]` is a parse error. The empty literal `[]` is accepted. Each element may be any expression, including calls, arithmetic, nested sequence literals, indexing, slices, length, and parenthesized expressions. Whether those elements have sequence-element types is a type-checking concern.
 
 Consequently these are accepted:
 
@@ -59,7 +59,7 @@ t = [[1, 42], [3]];
 
 ### Indexing
 
-**R5.** `e1[e2]` is a postfix index expression with exactly two operand expressions and no colon inside the brackets. The index operand may be any expression, so `s[0]` and `s[i + 1]` are accepted. Chained indexing `s[0][1]` is accepted and is nested postfix application.
+**R5.** `e1[e2]` is a postfix index expression with exactly two operand expressions and no colon inside the brackets. The index operand may be any expression, so `s[0]` and `s[i + 1]` are accepted. Chained indexing `s[0][1]` is accepted and is nested postfix application. Whether the base denotes a sequence, or the index an integer, is a type-checking concern.
 
 ### Length
 
@@ -215,7 +215,7 @@ expr                      (length)
 
 ### Numeric-range `for`
 
-**R19.** `for (i : e1 .. e2) b` is a statement. `i` is an identifier; `e1` and `e2` are expressions (the range endpoints); `b` is a **block** `{ … }` (the body), not a bare assignment, `output`, or other single statement. An optional stride clause `by e3` may appear once after the high endpoint. There is no second `by`; `for (i : 1 .. 5 by 2 by 3) { x = i; }` is a parse error. Either endpoint or the stride may be any expression.
+**R19.** `for (i : e1 .. e2) b` is a statement. `i` is an identifier; `e1` and `e2` are expressions (the range endpoints); `b` is a **block** `{ … }` (the body), not a bare assignment, `output`, or other single statement. An optional stride clause `by e3` may appear once after the high endpoint. There is no second `by`; `for (i : 1 .. 5 by 2 by 3) { x = i; }` is a parse error. Either endpoint or the stride may be any expression. Whether those expressions are integers is a type-checking concern.
 
 Consequently these are accepted:
 
@@ -228,7 +228,7 @@ for (i : lo .. hi by 2*f()) { x = i; }
 
 ### Sequence `for`
 
-**R20.** `for (e : e1) b` is a statement (sequence iteration). `e` is an identifier; `e1` is any expression, including a borrow; `b` is a **block** `{ … }`. This form contains no `..` token.
+**R20.** `for (e : e1) b` is a statement (sequence iteration). `e` is an identifier; `e1` is any expression, including a borrow; `b` is a **block** `{ … }`. This form contains no `..` token. Whether `e1` denotes a sequence is a type-checking concern (R26).
 
 Consequently these are accepted:
 
@@ -303,11 +303,9 @@ statement                 (sequence-for)
 
 ## Non-goals (deferred to later phases)
 
-**R26.** The parser accepts `for (e : &s)` regardless of whether `s` denotes a sequence, and accepts range endpoints of any syntactic form. Whether those expressions have the right type is a type-checking concern.
+**R26.** The parser accepts `for (e : &s)` regardless of whether `s` denotes a sequence, and accepts range endpoints and iterated expressions of any syntactic form — including `for (e : 1) { x = e; }`. Whether those expressions have the right type is a type-checking concern.
 
 **R27.** The parser assigns no meaning to `for` or `..`. Whether the loop variable is in scope, how a range desugars to `while`, or whether iteration moves or borrows the sequence is a later-phase question.
-
-**R28.** The parser does not treat `for` like `while` or `if` with respect to loop bodies. Allowing any `statement` (e.g. `for (i : 1 .. 5) x = i;` without braces) instead of `blockStmt` only (R22) is out of scope for this deliverable and may be revisited in a later phase if the language is aligned with `while`.
 
 ---
 
@@ -319,9 +317,9 @@ statement                 (sequence-for)
 
 ## Syntax
 
-**R29.** `=>` is a single lexical token. It is not part of any other token, so it does not lex as `=` followed by `>`. It is distinct from existing case `->`.
+**R28.** `=>` is a single lexical token. It is not part of any other token, so it does not lex as `=` followed by `>`. It is distinct from existing case `->`.
 
-**R30.** `(x1, …, xn) => e` is an expression with *n* ≥ 1 identifiers as parameters and a single expression `e` as the body. There is no empty-parameter form; `() => 5` is a parse error. There is no block or `return` body; `(x) => { return x; }` is a parse error.
+**R29.** `(x1, …, xn) => e` is an expression with *n* ≥ 1 identifiers as parameters and a single expression `e` as the body. There is no empty-parameter form; `() => 5` is a parse error. There is no block or `return` body; `(x) => { return x; }` is a parse error. Whether the body’s type is well-formed, what the lambda captures, or how it desugars is a later-phase question (R35).
 
 Consequently these are accepted:
 
@@ -331,26 +329,27 @@ g = (x, y) => f(x) + y;
 h = (x) => (y) => x + y;
 ```
 
-**R31.** A lambda used as the callee of a call must be parenthesized, so `((x) => x + 1)(5)` is accepted as a call. A lambda is not a parenthesized expression followed by `=>` in some other sense: the `=>` token is required.
+**R30.** A lambda used as the callee of a call must be parenthesized, so `((x) => x + 1)(5)` is accepted as a call. A lambda is not a parenthesized expression followed by `=>` in some other sense: the `=>` token is required.
 
 ## Precedence and associativity
 
-**R32.** `=>` binds looser than every existing TOP operator and looser than indexing, slicing, length, call, dereference, and borrow. Explicit parentheses around a lambda override this so that the lambda can be an operand of a tighter form, as in R31.
+**R31.** `=>` binds looser than every existing TOP operator and looser than indexing, slicing, length, call, dereference, and borrow. Explicit parentheses around a lambda override this so that the lambda can be an operand of a tighter form, as in R30.
 
 
 | Input                | Parses as                |
 | -------------------- | ------------------------ |
 | `(x) => x + 1`       | `(x) => (x + 1)`         |
 | `(x, y) => f(x) + y` | `(x, y) => ((f(x)) + y)` |
+| `(x) => x(5)`        | `(x) => ((x)(5))`        |
 
 
-**R33.** `=>` is right-associative: `(x) => (y) => x + y` parses as `(x) => ((y) => (x + y))`. Explicit parentheses override this: `((x) => x) => y` is a parse error unless the left-hand side is a legal parameter list, which it is not.
+**R32.** `=>` is right-associative: `(x) => (y) => x + y` parses as `(x) => ((y) => (x + y))`. Explicit parentheses override this: `((x) => x) => y` is a parse error unless the left-hand side is a legal parameter list, which it is not.
 
 ## Parse structure
 
 These are CSTs. `'('`, `','`, `')'`, and `'=>'` are token children of the lambda `expr`.
 
-**R34.** A lambda is one `expr` alternative whose children are, in order: `'('`, one or more `IDENTIFIER` parameters separated by `','` tokens, `')'`, `'=>'`, and the body `expr`. Nested lambdas nest according to R33: the body `expr` of the outer lambda is itself a lambda.
+**R33.** A lambda is one `expr` alternative whose children are, in order: `'('`, one or more `IDENTIFIER` parameters separated by `','` tokens, `')'`, `'=>'`, and the body `expr`. Nested lambdas nest according to R32: the body `expr` of the outer lambda is itself a lambda.
 
 `(x) => x + 1`:
 
@@ -368,9 +367,26 @@ expr                      (lambda)
         └── NUMBER "1"
 ```
 
-**R35.** A lambda is distinguishable from a parenthesized expression and from a call because `'=>'` is a token child of the lambda `expr`. A parenthesized expression is `'('` `expr` `')'` with no `'=>'`. A call is a postfix `expr` with `'('` … `')'` after a callee `expr`.
+**R34.** A lambda is distinguishable from a parenthesized expression and from a call because `'=>'` is a token child of the lambda `expr`. A parenthesized expression is `'('` `expr` `')'` with no `'=>'`. A call is a postfix `expr` with `'('` … `')'` after a callee `expr`.
 
-`(x) => x + 1` is a lambda (R34).
+`(x) => x + 1` is a lambda (R33).
+
+`(x) => x(5)` is a lambda whose body is a call (postfix application binds tighter than `=>`):
+
+```text
+expr                      (lambda)
+├── '('
+├── IDENTIFIER "x"
+├── ')'
+├── '=>'
+└── expr                  (call)
+    ├── expr              (variable)
+    │   └── IDENTIFIER "x"
+    ├── '('
+    ├── expr              (number)
+    │   └── NUMBER "5"
+    └── ')'
+```
 
 `((x) => x + 1)(5)` is a call whose callee is a parenthesized lambda:
 
@@ -395,11 +411,11 @@ expr                      (call)
 
 ## Non-goals (deferred to later phases)
 
-**R36.** The parser accepts lambda *bodies* of any expression form. Parameter lists remain identifiers (R30). Whether a lambda’s type is well-formed, what it captures, or how it desugars to a top-level function is a later-phase question.
+**R35.** The parser accepts lambda *bodies* of any expression form. Parameter lists remain identifiers (R29). Whether a lambda’s type is well-formed, what it captures, or how it desugars to a top-level function is a later-phase question.
 
-**R37.** The parser assigns no meaning to `=>`. Whether the body is evaluated now or when the lambda is applied is a semantic question.
+**R36.** The parser assigns no meaning to `=>`. Whether the body is evaluated now or when the lambda is applied is a semantic question.
 
-**R38.** Adding lambdas changes the parse of no existing TOP program. Every program in the inherited TOP parser test suite parses as before.
+**R37.** Adding lambdas changes the parse of no existing TOP program. Every program in the inherited TOP parser test suite parses as before.
 
 ---
 
@@ -411,9 +427,9 @@ expr                      (call)
 
 ## Non-goals (deferred to later phases)
 
-**R39.** Programs that use the new SOP syntax are required only to parse. Failure in AST construction, name resolution, type checking, ownership, or code generation is expected in this deliverable.
+**R38.** Programs that use the new SOP syntax are required only to parse. Failure in AST construction, name resolution, type checking, ownership, or code generation is expected in this deliverable.
 
-**R40.** Combining sequence syntax with lambdas and `for` is accepted whenever each subform is accepted, e.g. a lambda whose body is a sequence literal, or a `for` whose iterated expression is a slice. No extra restriction is imposed at parse time.
+**R39.** Combining sequence syntax with lambdas and `for` is accepted whenever each subform is accepted, e.g. a lambda whose body is a sequence literal, or a `for` whose iterated expression is a slice. No extra restriction is imposed at parse time.
 
 ---
 
@@ -443,7 +459,7 @@ These are design alternatives looked at and dropped. They are not requirements.
 
 **Loop variable as any** `expr`**.** Assignment is `expr '=' expr` because `*p = 1` must parse. We considered the same for `for (e : s)`. Dropped: `e` is a binding (a new name), like a parameter, not an l-value. `for (1 : s)` and `for (*p : s)` should fail to parse. `IDENTIFIER` only (R19–R20). Whether `s` is a sequence remains a non-goal (R26).
 
-**Any statement as loop body (like** `while`**).** We considered `for (…) statement` so `for (i : 1 .. 5) x = i;` would parse, matching `while` and `if`. Dropped for this deliverable: the catalog uses blocks only; block-only bodies make the loop-variable scope explicit and reject `for (…) output i;`. Grammar uses `blockStmt`, not `statement` (R22). Aligning `for` with `while` later is a non-goal (R28).
+**Any statement as loop body (like** `while`**).** We considered `for (…) statement` so `for (i : 1 .. 5) x = i;` would parse, matching `while` and `if`. Dropped for this deliverable: the catalog uses blocks only; block-only bodies make the loop-variable scope explicit and reject `for (…) output i;`. Grammar uses `blockStmt`, not `statement` (R22). Aligning `for` with `while` is out of scope for this deliverable.
 
 `**..` as an expression.** We considered `e1 .. e2` anywhere, so `x = 1 .. 5` would parse. The catalog rejects that. Ranges exist only in a numeric `for` header.
 
@@ -453,13 +469,13 @@ These are design alternatives looked at and dropped. They are not requirements.
 
 ## Lambdas
 
-**Block bodies and empty parameter lists.** We considered JS-style `(x) => { return x; }` and `() => 5`. The catalog rejects both. Body is an expression; at least one `IDENTIFIER` parameter (R30).
+**Block bodies and empty parameter lists.** We considered JS-style `(x) => { return x; }` and `() => 5`. The catalog rejects both. Body is an expression; at least one `IDENTIFIER` parameter (R29).
 
-**Unifying lambdas with parenthesized expressions.** We considered treating `(x) => x + 1` as a paren-expr plus a trailing `=>`. Dropped: that collides with calls and hides `=>` in the tree. Lambda is its own node (R35). A lambda used as a callee is parenthesized: `((x) => x + 1)(5)`.
+**Unifying lambdas with parenthesized expressions.** We considered treating `(x) => x + 1` as a paren-expr plus a trailing `=>`. Dropped: that collides with calls and hides `=>` in the tree. Lambda is its own node (R34). A lambda used as a callee is parenthesized: `((x) => x + 1)(5)`.
 
-**Tighter lambda precedence.** We considered letting `=>` bind like `*` or `+`. Dropped: then `(x) => x + 1` would be `((x) => x) + 1`. Lowest precedence and right-associativity (R32–R33) make the catalog nested lambdas and `f(x) + y` bodies parse as intended.
+**Tighter lambda precedence.** We considered letting `=>` bind like `*` or `+`. Dropped: then `(x) => x + 1` would be `((x) => x) + 1`. Lowest precedence and right-associativity (R31–R32) make the catalog nested lambdas and `f(x) + y` bodies parse as intended.
 
-**CST-level lambda desugaring.** `ASTProgram::addFunction` is an AST hook. Rewriting lambdas to named functions in the parse tree would destroy the structure R34 requires. Dropped until a later deliverable.
+**CST-level lambda desugaring.** `ASTProgram::addFunction` is an AST hook. Rewriting lambdas to named functions in the parse tree would destroy the structure R33 requires. Dropped until a later deliverable.
 
 ## Requirements vs implementation
 

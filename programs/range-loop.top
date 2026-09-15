@@ -1,0 +1,8 @@
+// Numeric-range for, with and without by (Deliverable 1).
+main() {
+  var x;
+  x = 0;
+  for (i : 1 .. 5) { x = x + i; }
+  for (i : 1 .. 5 by 2) { x = x + i; }
+  return x;
+}
