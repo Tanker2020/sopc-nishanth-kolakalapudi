@@ -70,6 +70,7 @@ expr : expr '(' (expr (',' expr)*)? ')' 	#funAppExpr
      | KINPUT					#inputExpr
      | KALLOC expr				#allocExpr
      | '[' (expr (',' expr)*)? ']'		#seqLitExpr
+     | '(' IDENTIFIER (',' IDENTIFIER)* ')' FATARROW expr	#lambdaExpr
      | '(' expr ')'				#parenExpr
 ;
 
@@ -156,8 +157,9 @@ KBY     : 'by' ;
 KNULL	: 'null' ;
 
 // TOP operator tokens (must precede SUB so maximal-munch applies)
-ARROW   : '->' ;
-KDOTDOT : '..' ;
+ARROW    : '->' ;
+FATARROW : '=>' ;
+KDOTDOT  : '..' ;
 
 // Constructor/type identifiers must begin with an uppercase letter.
 // CONID must precede IDENTIFIER so ANTLR4 assigns uppercase-starting words

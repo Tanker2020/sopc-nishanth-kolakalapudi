@@ -15,10 +15,10 @@ The parser’s job is to recognize the forms and produce a **concrete parse tree
 | ------------------------------------------------------------------------------------- | ------------ |
 | [Sequences](#sequences-literals-indexing-length-slices)                               | R1–R15       |
 | [Literals](#literals) · [Indexing](#indexing) · [Length](#length) · [Slices](#slices) | R4–R7        |
-| [Ranges and iteration](#ranges-and-iteration)                                         | R16–R29      |
+| [Ranges and iteration](#ranges-and-iteration)                                         | R16–R28      |
 | [Numeric-range](#numeric-range-for) `for` · [Sequence](#sequence-for) `for`           | R19–R20      |
-| [Lambdas](#lambdas)                                                                   | R30–R39      |
-| [Across features](#across-features)                                                   | R40–R41      |
+| [Lambdas](#lambdas)                                                                   | R29–R38      |
+| [Across features](#across-features)                                                   | R39–R40      |
 | [Considered and rejected](#considered-and-rejected)                                   | —            |
 
 
@@ -307,9 +307,7 @@ statement                 (sequence-for)
 
 **R27.** The parser assigns no meaning to `for` or `..`. Whether the loop variable is in scope, how a range desugars to `while`, or whether iteration moves or borrows the sequence is a later-phase question.
 
-**R28.** Adding `for` and `..` changes the parse of no existing TOP program. Every program in the inherited TOP parser test suite parses as before.
-
-**R29.** The parser does not treat `for` like `while` or `if` with respect to loop bodies. Allowing any `statement` (e.g. `for (i : 1 .. 5) x = i;` without braces) instead of `blockStmt` only (R22) is out of scope for this deliverable and may be revisited in a later phase if the language is aligned with `while`.
+**R28.** The parser does not treat `for` like `while` or `if` with respect to loop bodies. Allowing any `statement` (e.g. `for (i : 1 .. 5) x = i;` without braces) instead of `blockStmt` only (R22) is out of scope for this deliverable and may be revisited in a later phase if the language is aligned with `while`.
 
 ---
 
@@ -321,9 +319,9 @@ statement                 (sequence-for)
 
 ## Syntax
 
-**R30.** `=>` is a single lexical token. It is not part of any other token, so it does not lex as `=` followed by `>`. It is distinct from existing case `->`.
+**R29.** `=>` is a single lexical token. It is not part of any other token, so it does not lex as `=` followed by `>`. It is distinct from existing case `->`.
 
-**R31.** `(x1, …, xn) => e` is an expression with *n* ≥ 1 identifiers as parameters and a single expression `e` as the body. There is no empty-parameter form; `() => 5` is a parse error. There is no block or `return` body; `(x) => { return x; }` is a parse error.
+**R30.** `(x1, …, xn) => e` is an expression with *n* ≥ 1 identifiers as parameters and a single expression `e` as the body. There is no empty-parameter form; `() => 5` is a parse error. There is no block or `return` body; `(x) => { return x; }` is a parse error.
 
 Consequently these are accepted:
 
@@ -333,11 +331,11 @@ g = (x, y) => f(x) + y;
 h = (x) => (y) => x + y;
 ```
 
-**R32.** A lambda used as the callee of a call must be parenthesized, so `((x) => x + 1)(5)` is accepted as a call. A lambda is not a parenthesized expression followed by `=>` in some other sense: the `=>` token is required.
+**R31.** A lambda used as the callee of a call must be parenthesized, so `((x) => x + 1)(5)` is accepted as a call. A lambda is not a parenthesized expression followed by `=>` in some other sense: the `=>` token is required.
 
 ## Precedence and associativity
 
-**R33.** `=>` binds looser than every existing TOP operator and looser than indexing, slicing, length, call, dereference, and borrow. Explicit parentheses around a lambda override this so that the lambda can be an operand of a tighter form, as in R32.
+**R32.** `=>` binds looser than every existing TOP operator and looser than indexing, slicing, length, call, dereference, and borrow. Explicit parentheses around a lambda override this so that the lambda can be an operand of a tighter form, as in R31.
 
 
 | Input                | Parses as                |
@@ -346,13 +344,13 @@ h = (x) => (y) => x + y;
 | `(x, y) => f(x) + y` | `(x, y) => ((f(x)) + y)` |
 
 
-**R34.** `=>` is right-associative: `(x) => (y) => x + y` parses as `(x) => ((y) => (x + y))`. Explicit parentheses override this: `((x) => x) => y` is a parse error unless the left-hand side is a legal parameter list, which it is not.
+**R33.** `=>` is right-associative: `(x) => (y) => x + y` parses as `(x) => ((y) => (x + y))`. Explicit parentheses override this: `((x) => x) => y` is a parse error unless the left-hand side is a legal parameter list, which it is not.
 
 ## Parse structure
 
 These are CSTs. `'('`, `','`, `')'`, and `'=>'` are token children of the lambda `expr`.
 
-**R35.** A lambda is one `expr` alternative whose children are, in order: `'('`, one or more `IDENTIFIER` parameters separated by `','` tokens, `')'`, `'=>'`, and the body `expr`. Nested lambdas nest according to R34: the body `expr` of the outer lambda is itself a lambda.
+**R34.** A lambda is one `expr` alternative whose children are, in order: `'('`, one or more `IDENTIFIER` parameters separated by `','` tokens, `')'`, `'=>'`, and the body `expr`. Nested lambdas nest according to R33: the body `expr` of the outer lambda is itself a lambda.
 
 `(x) => x + 1`:
 
@@ -370,9 +368,9 @@ expr                      (lambda)
         └── NUMBER "1"
 ```
 
-**R36.** A lambda is distinguishable from a parenthesized expression and from a call because `'=>'` is a token child of the lambda `expr`. A parenthesized expression is `'('` `expr` `')'` with no `'=>'`. A call is a postfix `expr` with `'('` … `')'` after a callee `expr`.
+**R35.** A lambda is distinguishable from a parenthesized expression and from a call because `'=>'` is a token child of the lambda `expr`. A parenthesized expression is `'('` `expr` `')'` with no `'=>'`. A call is a postfix `expr` with `'('` … `')'` after a callee `expr`.
 
-`(x) => x + 1` is a lambda (R35).
+`(x) => x + 1` is a lambda (R34).
 
 `((x) => x + 1)(5)` is a call whose callee is a parenthesized lambda:
 
@@ -397,11 +395,11 @@ expr                      (call)
 
 ## Non-goals (deferred to later phases)
 
-**R37.** The parser accepts lambda bodies and parameters of any syntactic form. Whether a lambda’s type is well-formed, what it captures, or how it desugars to a top-level function is a later-phase question.
+**R36.** The parser accepts lambda bodies and parameters of any syntactic form. Whether a lambda’s type is well-formed, what it captures, or how it desugars to a top-level function is a later-phase question.
 
-**R38.** The parser assigns no meaning to `=>`. Whether the body is evaluated now or when the lambda is applied is a semantic question.
+**R37.** The parser assigns no meaning to `=>`. Whether the body is evaluated now or when the lambda is applied is a semantic question.
 
-**R39.** Adding lambdas changes the parse of no existing TOP program. Every program in the inherited TOP parser test suite parses as before.
+**R38.** Adding lambdas changes the parse of no existing TOP program. Every program in the inherited TOP parser test suite parses as before.
 
 ---
 
@@ -413,9 +411,9 @@ expr                      (call)
 
 ## Non-goals (deferred to later phases)
 
-**R40.** Programs that use the new SOP syntax are required only to parse. Failure in AST construction, name resolution, type checking, ownership, or code generation is expected in this deliverable.
+**R39.** Programs that use the new SOP syntax are required only to parse. Failure in AST construction, name resolution, type checking, ownership, or code generation is expected in this deliverable.
 
-**R41.** Combining sequence syntax with lambdas and `for` is accepted whenever each subform is accepted, e.g. a lambda whose body is a sequence literal, or a `for` whose iterated expression is a slice. No extra restriction is imposed at parse time.
+**R40.** Combining sequence syntax with lambdas and `for` is accepted whenever each subform is accepted, e.g. a lambda whose body is a sequence literal, or a `for` whose iterated expression is a slice. No extra restriction is imposed at parse time.
 
 ---
 
@@ -445,24 +443,24 @@ These are design alternatives looked at and dropped. They are not requirements.
 
 **Loop variable as any** `expr`**.** Assignment is `expr '=' expr` because `*p = 1` must parse. We considered the same for `for (e : s)`. Dropped: `e` is a binding (a new name), like a parameter, not an l-value. `for (1 : s)` and `for (*p : s)` should fail to parse. `IDENTIFIER` only (R19–R20). Whether `s` is a sequence remains a non-goal (R26).
 
-**Any statement as loop body (like** `while`**).** We considered `for (…) statement` so `for (i : 1 .. 5) x = i;` would parse, matching `while` and `if`. Dropped for this deliverable: the catalog uses blocks only; block-only bodies make the loop-variable scope explicit and reject `for (…) output i;`. Grammar uses `blockStmt`, not `statement` (R22). Aligning `for` with `while` later is a non-goal (R29).
+**Any statement as loop body (like** `while`**).** We considered `for (…) statement` so `for (i : 1 .. 5) x = i;` would parse, matching `while` and `if`. Dropped for this deliverable: the catalog uses blocks only; block-only bodies make the loop-variable scope explicit and reject `for (…) output i;`. Grammar uses `blockStmt`, not `statement` (R22). Aligning `for` with `while` later is a non-goal (R28).
 
 `**..` as an expression.** We considered `e1 .. e2` anywhere, so `x = 1 .. 5` would parse. The catalog rejects that. Ranges exist only in a numeric `for` header.
 
 **Desugaring** `for` **in the parse tree.** We considered rewriting `for` to `while` (or ranges to calls) while walking the CST. Dropped: the CST must preserve `for` / `..` / `by` (R24–R25). Desugaring is AST work in a later deliverable.
 
-`**by` only special inside `for`.** We considered not making `by` a keyword so `var by;` keeps parsing. Dropped for a simpler grammar that matches `while` / `if` as keywords (R18). If an inherited test uses `by` as a name, we update it and record why (R28).
+`**by` only special inside `for`.** We considered not making `by` a keyword so `var by;` keeps parsing. Dropped for a simpler grammar that matches `while` / `if` as keywords (R18). If an inherited test uses `by` as a name, we update it.
 
 ## Lambdas
 
-**Block bodies and empty parameter lists.** We considered JS-style `(x) => { return x; }` and `() => 5`. The catalog rejects both. Body is an expression; at least one `IDENTIFIER` parameter (R31).
+**Block bodies and empty parameter lists.** We considered JS-style `(x) => { return x; }` and `() => 5`. The catalog rejects both. Body is an expression; at least one `IDENTIFIER` parameter (R30).
 
-**Unifying lambdas with parenthesized expressions.** We considered treating `(x) => x + 1` as a paren-expr plus a trailing `=>`. Dropped: that collides with calls and hides `=>` in the tree. Lambda is its own node (R36). A lambda used as a callee is parenthesized: `((x) => x + 1)(5)`.
+**Unifying lambdas with parenthesized expressions.** We considered treating `(x) => x + 1` as a paren-expr plus a trailing `=>`. Dropped: that collides with calls and hides `=>` in the tree. Lambda is its own node (R35). A lambda used as a callee is parenthesized: `((x) => x + 1)(5)`.
 
-**Tighter lambda precedence.** We considered letting `=>` bind like `*` or `+`. Dropped: then `(x) => x + 1` would be `((x) => x) + 1`. Lowest precedence and right-associativity (R33–R34) make the catalog nested lambdas and `f(x) + y` bodies parse as intended.
+**Tighter lambda precedence.** We considered letting `=>` bind like `*` or `+`. Dropped: then `(x) => x + 1` would be `((x) => x) + 1`. Lowest precedence and right-associativity (R32–R33) make the catalog nested lambdas and `f(x) + y` bodies parse as intended.
 
-**CST-level lambda desugaring.** `ASTProgram::addFunction` is an AST hook. Rewriting lambdas to named functions in the parse tree would destroy the structure R35 requires. Dropped until a later deliverable.
+**CST-level lambda desugaring.** `ASTProgram::addFunction` is an AST hook. Rewriting lambdas to named functions in the parse tree would destroy the structure R34 requires. Dropped until a later deliverable.
 
 ## Requirements vs implementation
 
-**ANTLR fragments in this file.** We considered writing R4 as `'[' (expr (',' expr)*)? ']'` inside the requirements. Dropped: this document specifies source behavior, not `TOP.g4`. The productions belong in the grammar (pillar (b)); tests evidence the R-rules.
+**ANTLR fragments in this file.** We considered writing R4 as `'[' (expr (',' expr)*)? ']'` inside the requirements. Dropped: this document specifies source behavior, not `TOP.g4`. The productions belong in the grammar.
