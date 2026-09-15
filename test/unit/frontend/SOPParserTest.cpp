@@ -472,10 +472,9 @@ TEST_CASE("SOP Parser: R19 range for with by accepted", "[SOP Parser]") {
     )"));
 }
 
-TEST_CASE("SOP Parser: R22 bare assignment body rejected - block neighbor "
-          "accepted",
+TEST_CASE("SOP Parser: R22 bare assignment body accepted like while",
           "[SOP Parser]") {
-  REQUIRE_FALSE(parsable(R"(
+  REQUIRE(parsable(R"(
       main() { var x; for (i : 1 .. 5) x = i; return 0; }
     )"));
   REQUIRE(parsable(R"(
@@ -483,9 +482,9 @@ TEST_CASE("SOP Parser: R22 bare assignment body rejected - block neighbor "
     )"));
 }
 
-TEST_CASE("SOP Parser: R22 bare output body rejected - block neighbor accepted",
+TEST_CASE("SOP Parser: R22 bare output body accepted like while",
           "[SOP Parser]") {
-  REQUIRE_FALSE(parsable(R"(
+  REQUIRE(parsable(R"(
       main() { for (i : 1 .. 5) output i; return 0; }
     )"));
   REQUIRE(parsable(R"(
@@ -554,6 +553,16 @@ TEST_CASE("SOP Parser: R24 CST range-for keeps .. and optional by",
   REQUIRE(noBy.find("by") == std::string::npos);
 }
 
+TEST_CASE("SOP Parser: R22 CST bare assignment body is assignStmt not a block",
+          "[SOP Parser]") {
+  std::string t =
+      tree(R"(main() { var x; for (i : 1 .. 5) x = i; return 0; })");
+  REQUIRE(t.find("(rangeForStmt for ( i : (expr 1) .. (expr 5) ) "
+                 "(statement (assignStmt (expr x) = (expr i) ;)))") !=
+          std::string::npos);
+  REQUIRE(t.find("(blockStmt") == std::string::npos);
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // Sequence for loops (R20, R25)
 //////////////////////////////////////////////////////////////////////////////
@@ -593,10 +602,9 @@ TEST_CASE("SOP Parser: R20 non-identifier loop variable rejected - neighbor "
     )"));
 }
 
-TEST_CASE("SOP Parser: R22 sequence-for bare assignment body rejected - "
-          "block neighbor accepted",
+TEST_CASE("SOP Parser: R22 sequence-for bare assignment body accepted",
           "[SOP Parser]") {
-  REQUIRE_FALSE(parsable(R"(
+  REQUIRE(parsable(R"(
       main() { var x, s; for (e : s) x = e; return 0; }
     )"));
   REQUIRE(parsable(R"(

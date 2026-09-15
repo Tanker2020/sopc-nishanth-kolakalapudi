@@ -215,7 +215,7 @@ expr                      (length)
 
 ### Numeric-range `for`
 
-**R19.** `for (i : e1 .. e2) b` is a statement. `i` is an identifier; `e1` and `e2` are expressions (the range endpoints); `b` is a **block** `{ … }` (the body), not a bare assignment, `output`, or other single statement. An optional stride clause `by e3` may appear once after the high endpoint. There is no second `by`; `for (i : 1 .. 5 by 2 by 3) { x = i; }` is a parse error. Either endpoint or the stride may be any expression. Whether those expressions are integers is a type-checking concern.
+**R19.** `for (i : e1 .. e2) b` is a statement. `i` is an identifier; `e1` and `e2` are expressions (the range endpoints); `b` is a **statement** (the body), the same class as a `while` or `if` body: a block, a bare assignment, `output`, a nested `for`, and so on. An optional stride clause `by e3` may appear once after the high endpoint. There is no second `by`; `for (i : 1 .. 5 by 2 by 3) { x = i; }` is a parse error. Either endpoint or the stride may be any expression. Whether those expressions are integers is a type-checking concern.
 
 Consequently these are accepted:
 
@@ -228,7 +228,7 @@ for (i : lo .. hi by 2*f()) { x = i; }
 
 ### Sequence `for`
 
-**R20.** `for (e : e1) b` is a statement (sequence iteration). `e` is an identifier; `e1` is any expression, including a borrow; `b` is a **block** `{ … }`. This form contains no `..` token. Whether `e1` denotes a sequence is a type-checking concern (R26).
+**R20.** `for (e : e1) b` is a statement (sequence iteration). `e` is an identifier; `e1` is any expression, including a borrow; `b` is a **statement**, as in R19. This form contains no `..` token. Whether `e1` denotes a sequence is a type-checking concern (R26).
 
 Consequently these are accepted:
 
@@ -245,7 +245,7 @@ for (e : &s) { x = e; }
 
 ### Loop body
 
-**R22.** The loop body is a `blockStmt` only (`{ … }`). Unlike `while` and `if`, a bare assignment or `output` after the header is a parse error: `for (i : 1 .. 5) x = i;` and `for (i : 1 .. 5) output i;` are rejected; the neighboring accepted form is `for (i : 1 .. 5) { x = i; }`. The same block-only rule applies to sequence `for` (R20). `return` remains only a function’s final statement, as in TOP, so `return` cannot appear inside the block.
+**R22.** The loop body is a `statement`, matching `while` and `if`. The catalog’s `{ x = i; }` is one legal body (a `blockStmt` is a `statement`); it is not a requirement that the body be braced. Consequently `for (i : 1 .. 5) { x = i; }`, `for (i : 1 .. 5) x = i;`, and `for (i : 1 .. 5) output i;` are all accepted, as is the same choice for sequence `for` (R20). `return` remains only a function’s final statement, as in TOP, so `for (i : 1 .. 5) { return i; }` is still a parse error.
 
 ## Precedence and associativity
 
@@ -253,11 +253,11 @@ for (e : &s) { x = e; }
 
 ## Parse structure
 
-These are CSTs. `for`, `(`, `:`, `..`, `by`, and `)` are token children. The body is a nested `blockStmt`.
+These are CSTs. `for`, `(`, `:`, `..`, `by`, and `)` are token children. The body is a nested `statement` (a `blockStmt` when the source uses braces).
 
 ### Range-for CST
 
-**R24.** A numeric-range `for` is one `statement` alternative whose children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the low `expr`, `'..'`, the high `expr`, an optional `'by'` plus stride `expr`, `')'`, and the body `blockStmt`. Nested expressions and the body keep their own CSTs (R19).
+**R24.** A numeric-range `for` is one `statement` alternative whose children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the low `expr`, `'..'`, the high `expr`, an optional `'by'` plus stride `expr`, `')'`, and the body `statement`. Nested expressions and the body keep their own CSTs (R19). When the body is a block, that child is a `blockStmt`; when it is a bare assignment, that child is an `assignStmt`.
 
 `for (i : 1 .. 5 by 2) { x = i; }`:
 
@@ -283,7 +283,7 @@ Without `by`, the `'by'` token and stride `expr` are absent; `'..'` is still pre
 
 ### Sequence-for CST
 
-**R25.** A sequence `for` is one `statement` alternative whose children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the iterated `expr`, `')'`, and the body `blockStmt`. It is distinguishable from a range-for in the CST because `'..'` is not a child. `for (e : &s)` has the iterated `expr` as a borrow (`'&'` plus `expr`), not a range.
+**R25.** A sequence `for` is one `statement` alternative whose children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the iterated `expr`, `')'`, and the body `statement`. It is distinguishable from a range-for in the CST because `'..'` is not a child. `for (e : &s)` has the iterated `expr` as a borrow (`'&'` plus `expr`), not a range.
 
 `for (e : s) { x = e; }`:
 
@@ -459,7 +459,7 @@ These are design alternatives looked at and dropped. They are not requirements.
 
 **Loop variable as any** `expr`**.** Assignment is `expr '=' expr` because `*p = 1` must parse. We considered the same for `for (e : s)`. Dropped: `e` is a binding (a new name), like a parameter, not an l-value. `for (1 : s)` and `for (*p : s)` should fail to parse. `IDENTIFIER` only (R19–R20). Whether `s` is a sequence remains a non-goal (R26).
 
-**Any statement as loop body (like** `while`**).** We considered `for (…) statement` so `for (i : 1 .. 5) x = i;` would parse, matching `while` and `if`. Dropped for this deliverable: the catalog uses blocks only; block-only bodies make the loop-variable scope explicit and reject `for (…) output i;`. Grammar uses `blockStmt`, not `statement` (R22). Aligning `for` with `while` is out of scope for this deliverable.
+**Block-only loop bodies.** We considered requiring `blockStmt` because every catalog `for` example is written `{ x = i; }`. Dropped: the catalog never rejects a non-block body, and the handout says not to overconstrain from the specifics of the examples. `while` and `if` already take any `statement`; a block is one statement. Grammar uses `statement` (R22). `return` is still not a `statement`, so it cannot appear in the body.
 
 `**..` as an expression.** We considered `e1 .. e2` anywhere, so `x = 1 .. 5` would parse. The catalog rejects that. Ranges exist only in a numeric `for` header.
 

@@ -103,11 +103,12 @@ whileStmt : KWHILE '(' expr ')' statement ;
 
 ifStmt : KIF '(' expr ')' statement (KELSE statement)? ;
 
-// SOP iteration: loop variable is IDENTIFIER only; body is blockStmt only (R22).
-// Range vs sequence forms share "for (id : expr"; lookahead on .. vs ) picks the rule via ALL(*).
-rangeForStmt : KFOR '(' IDENTIFIER ':' expr KDOTDOT expr (KBY expr)? ')' blockStmt ;
+// SOP iteration: loop variable is IDENTIFIER only; body is any statement, like
+// while/if (R22). Range vs sequence share "for (id : expr"; lookahead on .. vs )
+// picks the rule via ALL(*).
+rangeForStmt : KFOR '(' IDENTIFIER ':' expr KDOTDOT expr (KBY expr)? ')' statement ;
 
-seqForStmt : KFOR '(' IDENTIFIER ':' expr ')' blockStmt ;
+seqForStmt : KFOR '(' IDENTIFIER ':' expr ')' statement ;
 
 outputStmt : KOUTPUT expr ';'  ;
 
