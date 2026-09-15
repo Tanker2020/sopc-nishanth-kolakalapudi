@@ -37,8 +37,13 @@ nameDeclaration : IDENTIFIER ;
 // primaries, not postfix; they share '[' ']' with index/slice but fire only
 // at the start of an expr (like '(' expr ')').
 //
-// Index vs slice share FIRST '{' '[' '}' after a left expr. They are not
-// ranked by precedence: index forbids a colon, slice requires one.
+// Index vs slice share FIRST '[' after a left expr. They are not ranked
+// by precedence: index forbids a colon, slice requires one.
+//
+// Lambda is a primary (not an infix operator). The body is a full expr,
+// so => is looser than every postfix, prefix, and binary form (R32).
+// Nested lambdas are right-associative because the body is expr (R33).
+// ALL(*) distinguishes lambda from parenExpr by the required FATARROW.
 //
 // NB: # creates rule label that can be accessed in visitor
 //

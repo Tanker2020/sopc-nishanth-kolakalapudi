@@ -11,16 +11,13 @@
 // Deliverable 1 parser tests. A TOP/SOP file is a `program`, not a bare
 // statement: wrap snippets in a function with a final `return`.
 //
-// When TOP.g4 is correct, Catch2 should report:
-//   73 test cases passed, 0 failed, 111 assertions passed.
+// When TOP.g4 is correct, Catch2 should report all [SOP Parser] cases passing.
 // A REQUIRE_FALSE is still a passing Catch2 test: the *program* is supposed
 // to be a parse error.
 //
-// Parser programs inside those assertions:
-//   41  REQUIRE(parsable(...))     — must parse (accept)
-//   20  REQUIRE_FALSE(parsable(...)) — must not parse (reject)
-//    3  REQUIRE_THROWS_*           — focused parse errors
-//   rest are CST substring checks on trees of programs that must parse
+// Accept/reject use ParserHelper (CST only). Do not use FrontEnd::parse for
+// accepted SOP programs in this deliverable; that also runs ASTBuilder.
+// FrontEnd::parse is only for focused lexer/parser error messages.
 //
 // Accept/reject use ParserHelper (CST only). Do not use FrontEnd::parse for
 // accepted SOP programs in this deliverable; that also runs ASTBuilder.
@@ -588,6 +585,38 @@ TEST_CASE("SOP Parser: R20 non-identifier loop variable rejected; neighbor "
     )"));
 }
 
+TEST_CASE("SOP Parser: R22 sequence-for bare assignment body rejected; "
+          "block neighbor accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x, s; for (e : s) x = e; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var x, s; for (e : s) { x = e; } return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R16 for is a keyword, not an identifier",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var for; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R18 by is a keyword, not an identifier",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var by; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R23 for is a statement, not an expression",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var x; x = for (i : 1 .. 5) { x = i; }; return 0; }
+    )"));
+}
+
 TEST_CASE("SOP Parser: R25 CST sequence-for has no ..", "[SOP Parser]") {
   std::string t =
       tree(R"(main() { var x, s; for (e : s) { x = e; } return 0; })");
@@ -641,6 +670,15 @@ TEST_CASE("SOP Parser: R31 parenthesized lambda as callee accepted",
     )"));
 }
 
+TEST_CASE("SOP Parser: R29 => is distinct from case ->", "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var f; f = (x) -> x; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var f; f = (x) => x; return 0; }
+    )"));
+}
+
 TEST_CASE("SOP Parser: R30 empty parameter list rejected; neighbor accepted",
           "[SOP Parser]") {
   REQUIRE_FALSE(parsable(R"(
@@ -648,6 +686,20 @@ TEST_CASE("SOP Parser: R30 empty parameter list rejected; neighbor accepted",
     )"));
   REQUIRE(parsable(R"(
       main() { var f; f = (x) => 5; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: R30 non-identifier parameter rejected; neighbor "
+          "accepted",
+          "[SOP Parser]") {
+  REQUIRE_FALSE(parsable(R"(
+      main() { var f; f = (1) => 1; return 0; }
+    )"));
+  REQUIRE_FALSE(parsable(R"(
+      main() { var f; f = (x + 1) => x; return 0; }
+    )"));
+  REQUIRE(parsable(R"(
+      main() { var f; f = (x) => x; return 0; }
     )"));
 }
 
@@ -692,20 +744,52 @@ TEST_CASE("SOP Parser: R32 CST (x) => x + 1 body includes add", "[SOP Parser]") 
 TEST_CASE("SOP Parser: R33 CST nested lambda is right-associative",
           "[SOP Parser]") {
   std::string t = tree(R"(main() { return (x) => (y) => x + y; })");
-  REQUIRE(t.find("=>") != std::string::npos);
-  // Outer body is itself a lambda (second => appears inside the first body).
-  auto first = t.find("=>");
-  REQUIRE(first != std::string::npos);
-  REQUIRE(t.find("=>", first + 1) != std::string::npos);
+  const bool compact =
+      t.find("(expr (x) => (expr (y) => (expr (expr x) + (expr y))))") !=
+      std::string::npos;
+  const bool spaced =
+      t.find("(expr ( x ) => (expr ( y ) => (expr (expr x) + (expr y))))") !=
+      std::string::npos;
+  REQUIRE((compact || spaced));
 }
 
 TEST_CASE("SOP Parser: R35 CST lambda-vs-call: ((x) => x + 1)(5) is a call",
           "[SOP Parser]") {
   std::string call = tree(R"(main() { return ((x) => x + 1)(5); })");
-  REQUIRE(call.find("=>") != std::string::npos);
-  REQUIRE(call.find("(expr 5)") != std::string::npos);
+  const bool callCompact =
+      call.find("(expr (expr ( (expr (x) => (expr (expr x) + (expr 1))) )) ( "
+                "(expr 5) ))") != std::string::npos;
+  const bool callSpaced =
+      call.find("(expr (expr ( (expr ( x ) => (expr (expr x) + (expr 1))) )) ( "
+                "(expr 5) ))") != std::string::npos;
+  REQUIRE((callCompact || callSpaced));
 
   std::string lambda = tree(R"(main() { return (x) => x + 1; })");
   REQUIRE(lambda.find("=>") != std::string::npos);
   REQUIRE(lambda.find("(expr 5)") == std::string::npos);
+}
+
+TEST_CASE("SOP Parser: R40 lambda body may be a sequence literal",
+          "[SOP Parser]") {
+  REQUIRE(parsable(R"(
+      main() { var f; f = (x) => [x, x + 1]; return 0; }
+    )"));
+}
+
+TEST_CASE("SOP Parser: empty lambda params is a focused parse error",
+          "[SOP Parser]") {
+  std::stringstream stream;
+  stream << R"(
+      main() { var f; f = () => 5; return 0; }
+    )";
+  REQUIRE_THROWS_AS(FrontEnd::parse(stream), ParseError);
+}
+
+TEST_CASE("SOP Parser: .. as expression is a focused parse error",
+          "[SOP Parser]") {
+  std::stringstream stream;
+  stream << R"(
+      main() { var x; x = 1 .. 5; return 0; }
+    )";
+  REQUIRE_THROWS_AS(FrontEnd::parse(stream), ParseError);
 }

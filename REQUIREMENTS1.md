@@ -63,11 +63,11 @@ t = [[1, 42], [3]];
 
 ### Length
 
-**R6.** `#e` is a prefix length expression with exactly one operand expression. `#` has no postfix form; `s#` is a parse error. The operand may be any expression, including a parenthesized slice, so `#s` and `#(s[1:3])` are accepted even `#(1+3)` is accepted due to this being a type error not parse error.
+**R6.** `#e` is a prefix length expression with exactly one operand expression. `#` has no postfix form; `s#` is a parse error. The operand may be any expression, including a parenthesized slice, so `#s` and `#(s[1:3])` are accepted. `#(1+3)` is also accepted: that is a type error, not a parse error.
 
 ### Slices
 
-**R7.** A slice is a postfix expression `e[start?:end?]` with exactly one colon inside the brackets. Either bound may be omitted. Either present bound may be any expression. There is no three-component form; `s[1:2:3]` is a parse error. s[s[1:2]:s[3:4]] is accepted as its a type error.
+**R7.** A slice is a postfix expression `e[start?:end?]` with exactly one colon inside the brackets. Either bound may be omitted. Either present bound may be any expression. There is no three-component form; `s[1:2:3]` is a parse error. Nested slices as bounds, e.g. `s[s[1:2]:s[3:4]]`, are accepted: that is a type error, not a parse error.
 
 Consequently these are accepted:
 
@@ -76,7 +76,7 @@ x = s[lo:hi];
 x = s[i+1:];
 x = s[:#s];
 x = s[:];
-x = s[:][:]...
+x = s[:][:];
 ```
 
 
@@ -395,7 +395,7 @@ expr                      (call)
 
 ## Non-goals (deferred to later phases)
 
-**R36.** The parser accepts lambda bodies and parameters of any syntactic form. Whether a lambda’s type is well-formed, what it captures, or how it desugars to a top-level function is a later-phase question.
+**R36.** The parser accepts lambda *bodies* of any expression form. Parameter lists remain identifiers (R30). Whether a lambda’s type is well-formed, what it captures, or how it desugars to a top-level function is a later-phase question.
 
 **R37.** The parser assigns no meaning to `=>`. Whether the body is evaluated now or when the lambda is applied is a semantic question.
 
@@ -463,4 +463,4 @@ These are design alternatives looked at and dropped. They are not requirements.
 
 ## Requirements vs implementation
 
-**ANTLR fragments in this file.** We considered writing R4 as `'[' (expr (',' expr)*)? ']'` inside the requirements. Dropped: this document specifies source behavior, not `TOP.g4`. The productions belong in the grammar.
+**ANTLR fragments in this file.** We considered writing R4 as `'[' (expr (',' expr)*)? ']'` inside the requirements. Dropped: this document specifies source behavior, not `TOP.g4`. The productions belong in the grammar; tests evidence the R-rules.
