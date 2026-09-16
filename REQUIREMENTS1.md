@@ -83,7 +83,7 @@ x = s[:][:];
 
 ## Precedence and associativity
 
-**R8.** Indexing and slicing are postfix forms at the **same tightness** as function application and **as each other**. They are not ranked above or below calls, and they are not ranked against each other the way `*` is ranked above `+`. A mixed postfix chain associates left to right. A single `[…]` is an index or a slice by structure: no colon → index (R5), one colon → slice (R7). Lookahead on that colon picks the form; precedence does not. They bind tighter than every prefix form (`#`, `*` dereference, `&`, and the negative literal `-NUMBER`) and every binary operator (`*`, `/`, `+`, `-`, `>`, `==`, `!=`). That prefix/binary split is the one grammar order must enforce.
+**R8.** Indexing and slicing are postfix forms at the **same tightness** as function application and **as each other**. They are not ranked above or below calls, and they are not ranked against each other the way `*` is ranked above `+`. A mixed postfix chain associates left to right. A single `[…]` is an index or a slice by structure: no colon → index (R5), one colon → slice (R7). Lookahead on that colon picks the form; precedence does not. They bind tighter than the general prefix forms (`#`, `*` dereference, and `&`) and every binary operator (`*`, `/`, `+`, `-`, `>`, `==`, `!=`). TOP's existing `-NUMBER` form is an atomic negative-number expression rather than a general prefix operator, so postfix syntax may apply to that completed expression: `-1[0]` parses as `(-1)[0]`. That prefix/binary split is the one grammar order must enforce.
 
 
 | Input          | Parses as          |
@@ -97,6 +97,7 @@ x = s[:][:];
 | `*s[0]`        | `*(s[0])`          |
 | `&s[0][1]`     | `&((s[0])[1])`     |
 | `*f(s)[0]`     | `*((f(s))[0])`     |
+| `-1[0]`        | `(-1)[0]`          |
 | `s[0] + s[1]`  | `(s[0]) + (s[1])`  |
 | `2 * s[0]`     | `2 * (s[0])`       |
 | `s[i + 1]`     | `s[(i + 1)]`       |
@@ -253,50 +254,54 @@ for (e : &s) { x = e; }
 
 ## Parse structure
 
-These are CSTs. `for`, `(`, `:`, `..`, `by`, and `)` are token children. The body is a nested `statement` (a `blockStmt` when the source uses braces).
+These are CSTs. A `statement` contains a `rangeForStmt` or `seqForStmt`; that loop-rule node contains the header tokens and expressions plus a nested body `statement`. The body `statement` contains a `blockStmt` when the source uses braces.
 
 ### Range-for CST
 
-**R24.** A numeric-range `for` is one `statement` alternative whose children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the low `expr`, `'..'`, the high `expr`, an optional `'by'` plus stride `expr`, `')'`, and the body `statement`. Nested expressions and the body keep their own CSTs (R19). When the body is a block, that child is a `blockStmt`; when it is a bare assignment, that child is an `assignStmt`.
+**R24.** A numeric-range `for` appears beneath `statement` as a `rangeForStmt` child. The `rangeForStmt` children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the low `expr`, `'..'`, the high `expr`, an optional `'by'` plus stride `expr`, `')'`, and the body `statement`. Nested expressions and the body keep their own CSTs (R19). When the body is a block, the body `statement` contains a `blockStmt`; when it is a bare assignment, the body `statement` contains an `assignStmt`.
 
 `for (i : 1 .. 5 by 2) { x = i; }`:
 
 ```text
-statement                 (range-for)
-├── 'for'
-├── '('
-├── IDENTIFIER "i"
-├── ':'
-├── expr                  (number)
-│   └── NUMBER "1"
-├── '..'
-├── expr                  (number)
-│   └── NUMBER "5"
-├── 'by'
-├── expr                  (number)
-│   └── NUMBER "2"
-├── ')'
-└── blockStmt             (block)
+statement
+└── rangeForStmt
+    ├── 'for'
+    ├── '('
+    ├── IDENTIFIER "i"
+    ├── ':'
+    ├── expr              (number)
+    │   └── NUMBER "1"
+    ├── '..'
+    ├── expr              (number)
+    │   └── NUMBER "5"
+    ├── 'by'
+    ├── expr              (number)
+    │   └── NUMBER "2"
+    ├── ')'
+    └── statement
+        └── blockStmt     (block)
 ```
 
 Without `by`, the `'by'` token and stride `expr` are absent; `'..'` is still present.
 
 ### Sequence-for CST
 
-**R25.** A sequence `for` is one `statement` alternative whose children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the iterated `expr`, `')'`, and the body `statement`. It is distinguishable from a range-for in the CST because `'..'` is not a child. `for (e : &s)` has the iterated `expr` as a borrow (`'&'` plus `expr`), not a range.
+**R25.** A sequence `for` appears beneath `statement` as a `seqForStmt` child. The `seqForStmt` children include, in order: `'for'`, `'('`, the loop-variable `IDENTIFIER`, `':'`, the iterated `expr`, `')'`, and the body `statement`. It is distinguishable from a range-for in the CST because `'..'` is not a child. `for (e : &s)` has the iterated `expr` as a borrow (`'&'` plus `expr`), not a range.
 
 `for (e : s) { x = e; }`:
 
 ```text
-statement                 (sequence-for)
-├── 'for'
-├── '('
-├── IDENTIFIER "e"
-├── ':'
-├── expr                  (variable)
-│   └── IDENTIFIER "s"
-├── ')'
-└── blockStmt             (block)
+statement
+└── seqForStmt
+    ├── 'for'
+    ├── '('
+    ├── IDENTIFIER "e"
+    ├── ':'
+    ├── expr              (variable)
+    │   └── IDENTIFIER "s"
+    ├── ')'
+    └── statement
+        └── blockStmt     (block)
 ```
 
 
