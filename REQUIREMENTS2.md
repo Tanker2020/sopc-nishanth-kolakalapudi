@@ -570,24 +570,24 @@ for (e : &s)
 
 ## Weeding
 
-**D2-R32.** The iterated expression of a sequence-for is a borrow position, like a call argument, so `for (e : &s)` is not a Borrow error. The borrowed expression is still weeded as in D2-R4, D2-R10, D2-R15, and D2-R20. Every other position in the header or body follows TOP's rule.
+**D2-R32.** A sequence-for does not create a new permitted borrow position. A direct borrow such as `for (e : &s)` remains an AST borrow node and prints faithfully, but TOP's existing borrow-position check rejects it. A borrow used as an immediate call argument inside the iterated expression is permitted. Borrow-target shapes are checked independently by D2-R4, D2-R10, D2-R15, and D2-R20.
 
-**Tests** — `semantic/SOPWeedingTest.cpp` · ✗ `D2-R32 other borrows in a sequence-for are rejected`
+**Tests** — `semantic/SOPWeedingTest.cpp` · ✗ `D2-R32 invalid borrows in a sequence-for are rejected`
 
-|     | Case                                 | Input                           | Result           |
-| --- | ------------------------------------ | ------------------------------- | ---------------- |
-| ✓   | borrow as iterated sequence accepted | `for (e : &s) { x = e; }`       | passes           |
-| ✓   |                                      | `for (e : &s[0]) { x = e; }`    | passes           |
-| ✓   |                                      | `for (e : &s[0][1]) { x = e; }` | passes           |
-| ✗   | a borrowed length                    | `for (e : &#s) { x = e; }`      | Address-of error |
-| ✗   | a borrowed slice                     | `for (e : &s[1:]) { x = e; }`   | Address-of error |
-| ✗   | a borrowed literal                   | `for (e : &[1, 2]) { x = e; }`  | Address-of error |
-| ✗   | a borrow nested in a literal         | `for (e : [&s]) { x = e; }`     | Borrow error     |
-| ✗   | a borrow in the body                 | `for (e : s) { x = &e; }`       | Borrow error     |
+|     | Case                                          | Input                           | Result           |
+| --- | --------------------------------------------- | ------------------------------- | ---------------- |
+| ✓   | call argument in iterated expression accepted | `for (e : read(&s)) { x = e; }` | passes           |
+| ✗   | a direct borrow of a variable                 | `for (e : &s) { x = e; }`       | Borrow error     |
+| ✗   | a direct borrow of an indexed variable         | `for (e : &s[0]) { x = e; }`    | Borrow error     |
+| ✗   | a borrowed length                             | `for (e : &#s) { x = e; }`      | Address-of error |
+| ✗   | a borrowed slice                              | `for (e : &s[1:]) { x = e; }`   | Address-of error |
+| ✗   | a borrowed literal                            | `for (e : &[1, 2]) { x = e; }`  | Address-of error |
+| ✗   | a borrow nested in a literal                  | `for (e : [&s]) { x = e; }`     | Borrow error     |
+| ✗   | a borrow in the body                          | `for (e : s) { x = &e; }`       | Borrow error     |
 
 ## Non-goals (deferred to later phases)
 
-**D2-R33.** The front end does not check that the iterated expression is a sequence, or whether iterating by value or by borrow is legal. Both are Deliverable 3.
+**D2-R33.** The front end does not check that the iterated expression is a sequence or decide ownership mode. Both are Deliverable 3 concerns. It still applies TOP's existing borrow-position rule.
 
 **Tests** — `semantic/SOPWeedingTest.cpp` · ✗ `D2-R33 sequence-for is still checked for shape`
 
@@ -864,13 +864,14 @@ The decision uses the child's node type, never its printed text.
 
 **Tests** — `semantic/SOPProgramsTest.cpp` · ✗ `D2-R48 psym still reports front-end errors`
 
-|     | Case                           | Input                                    | Result                                            |
-| --- | ------------------------------ | ---------------------------------------- | ------------------------------------------------- |
-| ✓   | psym completes on SOP programs | each program in `programs/`              | exits 0 and prints a symbol table                 |
-| ✗   | an assignment to an element    | `s[0] = x;`                              | Assignment error, no table                        |
-| ✗   | an undeclared binder           | `for (e : s) { x = e; }` with no `var e` | undeclared `e`, no table                          |
-| ✗   | a duplicate lambda parameter   | `f = (a, a) => a;`                       | `a duplicated in lambda parameter list`, no table |
-| ✗   | a borrow in a range header     | `for (i : &s .. 3) { x = i; }`           | Borrow error, no table                            |
+|     | Case                           | Input                                                | Result                                            |
+| --- | ------------------------------ | ---------------------------------------------------- | ------------------------------------------------- |
+| ✓   | psym completes on SOP programs | each program in `programs/` except `borrow-seq.top` | exits 0 and prints a symbol table                 |
+| ✗   | an assignment to an element    | `s[0] = x;`                                          | Assignment error, no table                        |
+| ✗   | an undeclared binder           | `for (e : s) { x = e; }` with no `var e`             | undeclared `e`, no table                          |
+| ✗   | a duplicate lambda parameter   | `f = (a, a) => a;`                                   | `a duplicated in lambda parameter list`, no table |
+| ✗   | a borrow in a range header     | `for (i : &s .. 3) { x = i; }`                       | Borrow error, no table                            |
+| ✗   | a borrow in a sequence header  | `for (e : &s) { x = e; }`                            | Borrow error, no table                            |
 
 ## No regression
 
@@ -892,7 +893,9 @@ The `.pppt` snapshots in `test/system` are not evidence for this requirement. Mo
 
 ## Programs
 
-**D2-R50.** `programs/` holds the SOP programs below. Each passes the front end, prints idempotently (D2-R46), and completes `--psym` (D2-R48). `borrow-seq.top`, `range-loop.top`, and `semantic-later.top` from Deliverable 1 gain a `var` for their loop binder, because D2-R24 and D2-R30 now reject an undeclared binder.
+**D2-R50.** `programs/` holds the SOP programs below. Each builds an AST and prints idempotently (D2-R46). All except `borrow-seq.top` pass weeding and complete `--psym` (D2-R48). The borrowed-iteration example preserves `for (e : &s)` for AST and printing coverage; TOP's existing borrow-position rule rejects it during weeding.
+
+`borrow-seq.top`, `range-loop.top`, and `semantic-later.top` from Deliverable 1 gain a `var` for their loop binder, because D2-R24 and D2-R30 now reject an undeclared binder.
 
 | Program              | Exercises                                                                 |
 | -------------------- | ------------------------------------------------------------------------- |
@@ -906,12 +909,12 @@ The `.pppt` snapshots in `test/system` are not evidence for this requirement. Mo
 
 **Tests** — `semantic/SOPProgramsTest.cpp` · ✗ `D2-R50 Deliverable 1 programs without a binder declaration are rejected`
 
-|     | Case                               | Input                  | Result                                          |
-| --- | ---------------------------------- | ---------------------- | ----------------------------------------------- |
-| ✓   | every program passes the front end | each program above     | passes, prints idempotently, completes `--psym` |
-| ✗   | borrow-seq.top without var e       | its `for (e : &s)`     | undeclared `e`                                  |
-| ✗   | range-loop.top without var i       | its `for (i : 1 .. 5)` | undeclared `i`                                  |
-| ✗   | semantic-later.top without var e   | its `for (e : 1)`      | undeclared `e`                                  |
+|     | Case                               | Input                  | Result                                                          |
+| --- | ---------------------------------- | ---------------------- | --------------------------------------------------------------- |
+| ✓   | every program builds and prints    | each program above     | prints idempotently; all but `borrow-seq.top` complete `--psym` |
+| ✗   | borrow-seq.top without var e       | its `for (e : &s)`     | undeclared `e`                                                  |
+| ✗   | range-loop.top without var i       | its `for (i : 1 .. 5)` | undeclared `i`                                                  |
+| ✗   | semantic-later.top without var e   | its `for (e : 1)`      | undeclared `e`                                                  |
 
 ## Non-goals (deferred to later phases)
 
@@ -968,7 +971,7 @@ One row per requirement: where its tests live, how many positive tests it has, a
 | D2-R29 | Sequence `for` · Printing                 | `frontend/SOPPrinterTest.cpp`  | 1       | 2       |
 | D2-R30 | Sequence `for` · Symbols                  | `semantic/SOPSymbolTest.cpp`   | 2       | 4       |
 | D2-R31 | Sequence `for` · Symbols                  | `semantic/SOPSymbolTest.cpp`   | 1       | 3       |
-| D2-R32 | Sequence `for` · Weeding                  | `semantic/SOPWeedingTest.cpp`  | 1       | 5       |
+| D2-R32 | Sequence `for` · Weeding                  | `semantic/SOPWeedingTest.cpp`  | 1       | 7       |
 | D2-R33 | Sequence `for` · Non-goals                | `semantic/SOPWeedingTest.cpp`  | 1       | 2       |
 | D2-R34 | Lambda · AST structure                    | `frontend/SOPASTTest.cpp`      | 2       | 2       |
 | D2-R35 | Lambda · Printing                         | `frontend/SOPPrinterTest.cpp`  | 1       | 2       |
@@ -984,7 +987,7 @@ One row per requirement: where its tests live, how many positive tests it has, a
 | D2-R45 | Across constructs · Source locations      | `frontend/SOPASTTest.cpp`      | 1       | 2       |
 | D2-R46 | Across constructs · Printing              | `frontend/SOPPrinterTest.cpp`  | 1       | 3       |
 | D2-R47 | Across constructs · Printing              | `frontend/SOPPrinterTest.cpp`  | 1       | 5       |
-| D2-R48 | Across constructs · The `--psym` pipeline | `semantic/SOPProgramsTest.cpp` | 1       | 4       |
+| D2-R48 | Across constructs · The `--psym` pipeline | `semantic/SOPProgramsTest.cpp` | 1       | 5       |
 | D2-R49 | Across constructs · No regression         | `semantic/SOPProgramsTest.cpp` | 1       | 6       |
 | D2-R50 | Across constructs · Programs              | `semantic/SOPProgramsTest.cpp` | 1       | 3       |
 | D2-R51 | Across constructs · Non-goals             | `semantic/SOPProgramsTest.cpp` | 1       | 3       |

@@ -16,7 +16,6 @@
 #include "ASTOutputStmt.h"
 #include "ASTProgram.h"
 #include "ASTReturnStmt.h"
-#include "ASTSeqForStmt.h"
 #include "ASTSumCtorExpr.h"
 #include "ASTVariableExpr.h"
 #include "ASTWhileStmt.h"
@@ -72,7 +71,7 @@ void rejectNotArgument(ASTBorrowExpr *element) {
 } // namespace
 
 // ===========================================================================
-// check(): before types, direct `&x` in a call or sequence-for iterable
+// check(): before types, direct `&x` in a call argument
 // ===========================================================================
 
 // Pre-order: approve every direct borrow actual before its endVisit fires.
@@ -87,13 +86,6 @@ bool BorrowChecker::visit(ASTFunAppExpr *element) {
                      element->getColumn(), repr(borrow), calleeName(element),
                      index});
     }
-  }
-  return true;
-}
-
-bool BorrowChecker::visit(ASTSeqForStmt *element) {
-  if (auto *borrow = dynamic_cast<ASTBorrowExpr *>(element->getSequence())) {
-    approvedBorrows.insert(borrow);
   }
   return true;
 }

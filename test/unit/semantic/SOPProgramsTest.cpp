@@ -22,6 +22,10 @@ const char *PROGRAMS[] = {"seq-index.top",      "seq-slice.top",
                           "lambda-value.top",   "seq-and-lambda.top",
                           "semantic-later.top"};
 
+bool passesWeeding(const char *name) {
+  return std::string(name) != "borrow-seq.top";
+}
+
 std::filesystem::path programsDir() {
   return std::filesystem::path(__FILE__).parent_path().parent_path()
              .parent_path().parent_path() / "programs";
@@ -91,6 +95,8 @@ void rejectedWith(const std::string &program, const std::string &message) {
 TEST_CASE("SOP Front End: D2-R48 psym completes on SOP programs",
           "[SOP Front End][D2-R48][pos]") {
   for (const char *name : PROGRAMS) {
+    if (!passesWeeding(name))
+      continue;
     CAPTURE(name);
     auto run = topcPsym(programsDir() / name);
     CAPTURE(run.output);
@@ -119,6 +125,12 @@ TEST_CASE("SOP Front End: D2-R48 psym still reports front-end errors",
   }
   SECTION("a borrow in a range header") {
     psymRejects("main() {\n  var s, x, i;\n  for (i : &s .. 3) { x = i; }\n"
+                "  return 0;\n}\n",
+                "Borrow error on line 3: borrow expression must be an "
+                "immediate function argument");
+  }
+  SECTION("a borrow in a sequence header") {
+    psymRejects("main() {\n  var s, x, e;\n  for (e : &s) { x = e; }\n"
                 "  return 0;\n}\n",
                 "Borrow error on line 3: borrow expression must be an "
                 "immediate function argument");
@@ -205,17 +217,23 @@ TEST_CASE("SOP Front End: D2-R49 TOP rejections are unchanged",
 }
 
 // ===========================================================================
-// D2-R50  Every program under programs/ passes the front end.
+// D2-R50  Every program builds and prints; borrow-seq is rejected by weeding.
 // ===========================================================================
 
-TEST_CASE("SOP Front End: D2-R50 every program passes the front end",
+TEST_CASE("SOP Front End: D2-R50 every program builds and prints",
           "[SOP Front End][D2-R50][pos]") {
   for (const char *name : PROGRAMS) {
     CAPTURE(name);
-    auto checked = SOPFrontEnd::check(slurp(programsDir() / name));
-    auto first = SOPFrontEnd::print(checked.ast.get());
+    auto ast = SOPFrontEnd::build(slurp(programsDir() / name));
+    auto first = SOPFrontEnd::print(ast.get());
     REQUIRE(reprinted(first) == first);
-    REQUIRE(topcPsym(programsDir() / name).exitCode == 0);
+    if (passesWeeding(name)) {
+      REQUIRE_NOTHROW(SOPFrontEnd::check(slurp(programsDir() / name)));
+      REQUIRE(topcPsym(programsDir() / name).exitCode == 0);
+    } else {
+      rejectedWith(slurp(programsDir() / name),
+                   "borrow expression must be an immediate function argument");
+    }
   }
 }
 

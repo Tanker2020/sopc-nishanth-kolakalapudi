@@ -1,0 +1,39 @@
+Program
+├── function[0]: Function: read
+│   ├── name: Declaration: read
+│   ├── parameter[0]: Declaration: p
+│   └── statement[0]: ReturnStmt
+│       └── value: DerefExpr
+│           └── reference: VariableExpr: p
+└── function[1]: Function: main
+    ├── name: Declaration: main
+    ├── declaration[0]: DeclarationStmt: var s, x, e;
+    │   ├── binding[0]: Declaration: s
+    │   ├── binding[1]: Declaration: x
+    │   └── binding[2]: Declaration: e
+    ├── statement[0]: AssignStmt
+    │   ├── lhs: VariableExpr: s
+    │   └── rhs: SequenceLiteral
+    │       ├── element[0]: IntegerLiteral: 1
+    │       ├── element[1]: IntegerLiteral: 2
+    │       └── element[2]: IntegerLiteral: 3
+    ├── statement[1]: AssignStmt
+    │   ├── lhs: VariableExpr: x
+    │   └── rhs: IntegerLiteral: 0
+    ├── statement[2]: SeqForStmt
+    │   ├── binder: VariableExpr: e
+    │   ├── sequence: BorrowExpr
+    │   │   └── borrowed: VariableExpr: s
+    │   └── body: BlockStmt
+    │       └── statement[0]: AssignStmt
+    │           ├── lhs: VariableExpr: x
+    │           └── rhs: BinaryExpr: +
+    │               ├── lhs: CallExpr
+    │               │   ├── callee: VariableExpr: read
+    │               │   └── argument[0]: BorrowExpr
+    │               │       └── borrowed: IndexExpr
+    │               │           ├── base: VariableExpr: s
+    │               │           └── index: IntegerLiteral: 0
+    │               └── rhs: VariableExpr: e
+    └── statement[3]: ReturnStmt
+        └── value: VariableExpr: x
