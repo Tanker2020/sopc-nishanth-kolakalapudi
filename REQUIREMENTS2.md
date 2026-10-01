@@ -874,7 +874,7 @@ The decision uses the child's node type, never its printed text.
 
 ## No regression
 
-**D2-R49.** Adding the new constructs changes nothing the front end does for TOP programs. Every existing front-end and semantic unit test and every system self-test passes unchanged.
+**D2-R49.** Adding the new constructs changes nothing the front end does for TOP programs, except where TOP's printer produced text that re-parsed to a different tree; those now print per D2-R47 (for example, `(*p)(1)` no longer prints as `*p(1)`, and `(alloc 1) + 2` no longer prints as `(alloc 1 + 2)`). Every existing front-end and semantic unit test passes unchanged.
 
 **Tests** — `semantic/SOPProgramsTest.cpp` · ✗ `D2-R49 TOP rejections are unchanged`
 
@@ -888,7 +888,7 @@ The decision uses the child's node type, never its printed text.
 | ✗   | an undeclared variable        | `x = y;`                                                                                                 | undeclared `y`                                      |
 | ✗   | a redeclared local            | `var …, x, …, x;`                                                                                        | `x redeclared in function main`                     |
 
-The `.pppt` snapshots in `test/system` stay the broad printing check across every self-test.
+The `.pppt` snapshots in `test/system` are not evidence for this requirement. Most of them already disagreed with `topc --psource --ptype` before this deliverable (checked against the printer at commit `abc76c9`), and no unit test runs the system suite.
 
 ## Programs
 
