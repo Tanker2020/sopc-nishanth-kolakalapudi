@@ -7,6 +7,9 @@ target_sources(
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/SymbolTableTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/LocalNameCollectorTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/CheckAssignableTest.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/SOPSymbolTest.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/SOPWeedingTest.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/SOPProgramsTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/SumTypeWeedingTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/OwnershipClassifierTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/MoveAnalysisTest.cpp
@@ -33,5 +36,9 @@ target_link_libraries(
           cfa
           coverage_config
           Catch2::Catch2WithMain)
+# SOPProgramsTest runs topc --psym (D2-R48, D2-R50).
+add_dependencies(semantic_unit_tests topc)
+target_compile_definitions(semantic_unit_tests
+                           PRIVATE TOPC_BINARY="$<TARGET_FILE:topc>")
 include(Catch)
 catch_discover_tests(semantic_unit_tests)

@@ -1,4 +1,4 @@
-// Sequence syntax combined with lambdas (Deliverable 1).
+// Sequence syntax combined with lambdas and parameter shadowing.
 main() {
   var f, s, x;
   f = (x) => [x, x + 1];

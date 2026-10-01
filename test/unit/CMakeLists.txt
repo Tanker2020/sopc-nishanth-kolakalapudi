@@ -30,3 +30,14 @@ add_subdirectory(codegen)
 add_subdirectory(frontend)
 add_subdirectory(semantic)
 add_subdirectory(solver)
+
+# REQUIREMENTS2.md contract: every requirement has [pos] and [neg] tests, and
+# every SOP front-end test is named by a requirement.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME sop_traceability
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/check_traceability.py
+                   ${CMAKE_SOURCE_DIR}/REQUIREMENTS2.md
+                   ${CMAKE_CURRENT_SOURCE_DIR})
+endif()

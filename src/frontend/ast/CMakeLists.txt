@@ -39,8 +39,14 @@ target_sources(
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTFunction.h
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTIfStmt.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTIfStmt.h
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTIndexExpr.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTIndexExpr.h
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTInputExpr.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTInputExpr.h
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTLambdaExpr.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTLambdaExpr.h
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTLengthExpr.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTLengthExpr.h
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTNode.h
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTNumberExpr.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTNumberExpr.h
@@ -49,10 +55,18 @@ target_sources(
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTPattern.h
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTProgram.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTProgram.h
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTRangeForStmt.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTRangeForStmt.h
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTBorrowExpr.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTBorrowExpr.h
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTReturnStmt.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTReturnStmt.h
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTSeqForStmt.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTSeqForStmt.h
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTSeqLitExpr.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTSeqLitExpr.h
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTSliceExpr.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTSliceExpr.h
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTStmt.h
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTSumTypeDecl.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/treetypes/ASTSumTypeDecl.h

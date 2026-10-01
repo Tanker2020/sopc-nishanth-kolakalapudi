@@ -3,17 +3,16 @@
 #include "ASTVisitor.h"
 
 /*! \class CheckAssignable
- *  \brief Check if left hand side of assignment is an l-value.
+ *  \brief Check assignment targets and borrow targets.
  *
- * The left-hand side of an assignment statement must be able to express an
- * l-value (i.e., an address).  In TOP the only expressions that can be l-values
- * are: \sa VariableExpr \sa DeRefExpr \sa AccessExpr
+ * An assignment targets a variable or dereference. An index is not an
+ * assignment target, but it can be borrowed when its base ultimately names a
+ * variable or dereferenced location.
  *
- * Assignability is also required when using the "&E" expression.  We can only
- * take the address of an expression if it has an l-value.
+ * The "&E" expression requires a borrowable target: a variable or a qualifying
+ * index. Other expressions such as literals, slices, and lengths are rejected.
  *
- * This weeding pass checks where l-value expressions are required and throws a
- * SemanticError otherwise.
+ * This weeding pass checks target shape and throws a SemanticError on failure.
  */
 class CheckAssignable : public ASTVisitor {
 public:

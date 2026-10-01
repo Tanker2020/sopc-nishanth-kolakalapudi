@@ -72,4 +72,13 @@ public:
   Any visitPattern(TOPParser::PatternContext *ctx) override;
   Any visitSumCtorExprWithArgs(TOPParser::SumCtorExprWithArgsContext *ctx) override;
   Any visitSumCtorExprNoArgs(TOPParser::SumCtorExprNoArgsContext *ctx) override;
+
+  // SOP extensions relative to TOP
+  Any visitSeqLitExpr(TOPParser::SeqLitExprContext *ctx) override;
+  Any visitIndexExpr(TOPParser::IndexExprContext *ctx) override;
+  Any visitSliceExpr(TOPParser::SliceExprContext *ctx) override;
+  Any visitLengthExpr(TOPParser::LengthExprContext *ctx) override;
+  Any visitLambdaExpr(TOPParser::LambdaExprContext *ctx) override;
+  Any visitRangeForStmt(TOPParser::RangeForStmtContext *ctx) override;
+  Any visitSeqForStmt(TOPParser::SeqForStmtContext *ctx) override;
 };

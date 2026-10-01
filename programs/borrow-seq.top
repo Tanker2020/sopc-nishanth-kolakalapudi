@@ -1,7 +1,10 @@
-// Borrowed-sequence iteration (Deliverable 1).
+// Borrowed-sequence iteration and a borrowed element passed to a function.
+read(p) { return *p; }
+
 main() {
-  var s, x;
+  var s, x, e;
   s = [1, 2, 3];
-  for (e : &s) { x = e; }
+  x = 0;
+  for (e : &s) { x = read(&s[0]) + e; }
   return x;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ASTVisitor.h"
+#include "LocalNameCollector.h"
 
 #include <map>
 #include <vector>
@@ -10,25 +11,30 @@
  *
  * The symbol table maps names of identifiers to declaration nodes.
  * There is a global map of for function names and a local map for
- * each function.  Errors are reported by raising a SemanticError exception.
+ * each function.  SOP adds the program's lambdas and, for every variable use,
+ * the declaration it resolved to (see resolve()).  Errors are reported by
+ * raising a SemanticError exception.
  * \sa SemanticError
  */
 class SymbolTable {
   std::map<std::string, std::pair<ASTDeclNode *, bool>> functionNames;
   std::map<ASTDeclNode *, std::map<std::string, ASTDeclNode *>> localNames;
+  // SOP extensions: lambdas in source order, and each use's declaration
+  std::vector<ASTLambdaExpr *> lambdaOrder;
+  std::map<ASTVariableExpr *, ASTDeclNode *> resolvedUses;
   // TOP extensions: sum types and constructors
   std::map<std::string, ASTSumTypeDecl *> typeNames;
   std::map<std::string, ASTSumVariant *> constructorNames;
 
 public:
-  SymbolTable(
-      std::map<std::string, std::pair<ASTDeclNode *, bool>> fMap,
-      std::map<ASTDeclNode *, std::map<std::string, ASTDeclNode *>> lMap,
-      std::map<std::string, ASTSumTypeDecl *> tMap = {},
-      std::map<std::string, ASTSumVariant *> cMap = {})
-      : functionNames(std::move(fMap)), localNames(std::move(lMap)),
-        typeNames(std::move(tMap)),
-        constructorNames(std::move(cMap)) {}
+  SymbolTable(std::map<std::string, std::pair<ASTDeclNode *, bool>> fMap,
+              LocalNameCollector::Result locals,
+              std::map<std::string, ASTSumTypeDecl *> tMap = {},
+              std::map<std::string, ASTSumVariant *> cMap = {})
+      : functionNames(std::move(fMap)), localNames(std::move(locals.locals)),
+        lambdaOrder(std::move(locals.lambdaOrder)),
+        resolvedUses(std::move(locals.resolvedUses)),
+        typeNames(std::move(tMap)), constructorNames(std::move(cMap)) {}
 
   /*! \brief Return the declaration node for a given function name.
    * \param s The Function name
@@ -62,6 +68,50 @@ public:
    * function. \param f The declaration node of the function.
    */
   std::vector<ASTDeclNode *> getLocals(ASTDeclNode *f);
+
+  /*! \brief Return the parameters of one lambda, in declaration order.
+   *
+   * These are the lambda's own ASTDeclNodes, so they compare equal to what
+   * resolve() returns for a use of a parameter. They are never locals of the
+   * enclosing function: getLocal() does not find them (D2-R37).
+   * \param lambda A lambda in this program.
+   */
+  std::vector<ASTDeclNode *> getLambdaParams(ASTLambdaExpr *lambda);
+
+  /*! \brief Return the declaration that one particular variable use refers to.
+   *
+   * Why it exists: getLocal(name, function) answers by name, which is enough
+   * for TOP because each function has one flat scope. SOP's lambda
+   * parameters may shadow an outer name (D2-R39), so the same name can mean
+   * two declarations in one function:
+   * \code
+   *   var x, f, y;
+   *   f = (x) => x + 1;   // this use of x is the lambda's parameter
+   *   y = x;              // this use of x is main's local
+   * \endcode
+   * Both uses are named "x" in "main", so only the use node itself can tell
+   * them apart. resolve() takes that node.
+   *
+   * What it returns: the declaration chosen while the table was built, found
+   * by the first match in (D2-R37):
+   *   1. the parameters of the lambda whose body contains the use;
+   *   2. the parameters of enclosing lambdas, innermost first;
+   *   3. the enclosing function's parameters and `var` locals;
+   *   4. the functions (the function's ASTDeclNode, as getFunction() gives).
+   * A loop binder is a use too, and resolves by step 3 (D2-R24, D2-R30).
+   *
+   * When it returns nullptr: for a node that was not a variable use in the
+   * AST when build() ran, e.g. the variable inside an ASTDestroyStmt that
+   * DestructionPass creates later. Every use in the source is resolved, since
+   * build() rejects an undeclared name.
+   *
+   * Lifetime: the table stores raw pointers into the AST, keyed by the use
+   * node's address, so the AST must outlive the table, and a pass that
+   * replaces a use node must not expect the replacement to resolve.
+   * \param use A variable use (an ASTVariableExpr) in the analyzed program.
+   * \return The declaration it refers to, or nullptr as described above.
+   */
+  ASTDeclNode *resolve(ASTVariableExpr *use);
 
   /*! \brief Return the declaration node for a sum type by name.
    * \param name The type name (must start with uppercase).

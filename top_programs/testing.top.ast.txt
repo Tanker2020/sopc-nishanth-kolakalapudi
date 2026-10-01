@@ -1,0 +1,10 @@
+Program
+└── function[0]: Function: main
+    ├── name: Declaration: main
+    ├── statment[0] ASTIfStmt
+        |── ASTEXPR condition: Declaration: 1
+        └── ASTSTMT block: 
+            └── OutputStmt
+                └── NumExpr: 10
+    └── statement[1]: ReturnStmt
+        └── value: IntegerLiteral: 0

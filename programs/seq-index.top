@@ -1,8 +1,8 @@
-// Sequence literal with indexing (Deliverable 1).
+// Sequence literal, element indexing, and sequence length.
 main() {
   var s, x;
-  s = [1, 2*2, 3];
+  s = [1, 2 * 2, 3];
   x = s[0];
-  x = s[1];
+  x = s[1] + #s;
   return x;
 }

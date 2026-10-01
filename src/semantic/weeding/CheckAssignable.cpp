@@ -1,4 +1,5 @@
 #include "CheckAssignable.h"
+#include "ASTIndexExpr.h"
 #include "PrettyPrinter.h"
 #include "SemanticError.h"
 #include "../SemanticLogging.h"
@@ -9,10 +10,26 @@
 
 namespace {
 
-// Return true if expression has an l-value
-bool isAssignable(ASTExpr *e) {
+bool isAssignmentTarget(ASTExpr *e) {
+  return dynamic_cast<ASTVariableExpr *>(e) != nullptr ||
+         dynamic_cast<ASTDeRefExpr *>(e) != nullptr;
+}
+
+// An indexed element is borrowable only when its base ultimately names
+// existing storage. This does not make the index an assignment target.
+bool isIndexBasePlace(ASTExpr *e) {
+  if (isAssignmentTarget(e))
+    return true;
+  if (auto *index = dynamic_cast<ASTIndexExpr *>(e))
+    return isIndexBasePlace(index->getBase());
+  return false;
+}
+
+bool isBorrowTarget(ASTExpr *e) {
   if (dynamic_cast<ASTVariableExpr *>(e))
     return true;
+  if (auto *index = dynamic_cast<ASTIndexExpr *>(e))
+    return isIndexBasePlace(index->getBase());
   return false;
 }
 
@@ -21,11 +38,7 @@ bool isAssignable(ASTExpr *e) {
 void CheckAssignable::endVisit(ASTAssignStmt *element) {
   SEMANTIC_LOG(3, "assignability") << "assignment=" << *element;
 
-  if (isAssignable(element->getLHS()))
-    return;
-
-  // Assigning through a pointer is also permitted
-  if (dynamic_cast<ASTDeRefExpr *>(element->getLHS()))
+  if (isAssignmentTarget(element->getLHS()))
     return;
 
   std::ostringstream oss;
@@ -37,7 +50,7 @@ void CheckAssignable::endVisit(ASTAssignStmt *element) {
 void CheckAssignable::endVisit(ASTBorrowExpr *element) {
   SEMANTIC_LOG(3, "assignability") << "borrow=" << *element;
 
-  if (isAssignable(element->getVar()))
+  if (isBorrowTarget(element->getVar()))
     return;
 
   std::ostringstream oss;

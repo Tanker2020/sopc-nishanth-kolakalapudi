@@ -4,8 +4,70 @@
 #include "ASTVarPattern.h"
 #include "ASTWildcardPattern.h"
 
+#include <algorithm>
 #include <iostream>
 #include <sstream>
+
+// ---------------------------------------------------------------------------
+// Parentheses from precedence (D2-R47). The AST records no source parentheses,
+// so the printer adds one pair wherever the grammar would otherwise parse the
+// printed text into a different tree.
+//
+// The levels follow the order of the expr alternatives in TOP.g4, loosest
+// first. ANTLR parses the operand of a prefix form (and a lambda body) only
+// at that form's own level, so the operand extends over every operator at
+// least as tight that is printed after it: `*p(1)` is `*(p(1))`, and
+// `alloc 1 + 2` is `alloc (1 + 2)`. The three prefix operators sit between
+// the binaries and postfix, so one level serves them all.
+// ---------------------------------------------------------------------------
+namespace {
+
+enum Level {
+  LAMBDA,
+  ALLOC,
+  EQUALITY,
+  RELATIONAL,
+  ADDITIVE,
+  MULTIPLICATIVE,
+  PREFIX,  // # * &
+  POSTFIX, // call, index, slice
+  CLOSED
+};
+
+Level binaryLevel(const std::string &op) {
+  if (op == "*" || op == "/")
+    return MULTIPLICATIVE;
+  if (op == "+" || op == "-")
+    return ADDITIVE;
+  if (op == ">")
+    return RELATIONAL;
+  return EQUALITY;
+}
+
+// The loosest operator that, printed right after e, would be parsed into e.
+// Binaries print their own parentheses and postfix forms end in ) or ], so
+// only a lambda, an alloc, or a prefix form ending in one is open.
+Level openLevel(ASTExpr *e) {
+  if (dynamic_cast<ASTLambdaExpr *>(e))
+    return LAMBDA;
+  if (auto *alloc = dynamic_cast<ASTAllocExpr *>(e))
+    return std::min(ALLOC, openLevel(alloc->getInitializer()));
+  if (auto *deref = dynamic_cast<ASTDeRefExpr *>(e))
+    return std::min(PREFIX, openLevel(deref->getPtr()));
+  if (auto *length = dynamic_cast<ASTLengthExpr *>(e))
+    return std::min(PREFIX, openLevel(length->getOperand()));
+  if (auto *borrow = dynamic_cast<ASTBorrowExpr *>(e))
+    return std::min(PREFIX, openLevel(borrow->getVar()));
+  return CLOSED;
+}
+
+// The text of `child`, parenthesized if an operator at `level` printed right
+// after it would otherwise be parsed into it.
+std::string operand(ASTExpr *child, const std::string &text, Level level) {
+  return openLevel(child) <= level ? "(" + text + ")" : text;
+}
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 // Non-visitor helper: convert a pattern subtree to its source-text string.
@@ -41,6 +103,13 @@ static std::string patternToString(ASTPattern *p) {
 void PrettyPrinter::print(ASTProgram *p, std::ostream &os, char c, int n) {
   PrettyPrinter visitor(os, c, n);
   p->accept(&visitor);
+}
+
+std::string PrettyPrinter::printExpr(ASTExpr *expr) {
+  std::ostringstream output;
+  PrettyPrinter visitor(output, ' ', 2);
+  expr->accept(&visitor);
+  return visitor.visitResults.back();
 }
 
 /**
@@ -128,6 +197,11 @@ void PrettyPrinter::endVisit(ASTBinaryExpr *element) {
   std::string leftString = visitResults.back();
   visitResults.pop_back();
 
+  // A left operand ending in a lambda or alloc would absorb the operator into
+  // its body when reparsed (D2-R36, D2-R47).
+  leftString = operand(element->getLeft(), leftString,
+                       binaryLevel(element->getOp()));
+
   visitResults.push_back("(" + leftString + " " + element->getOp() + " " +
                          rightString + ")");
 }
@@ -139,7 +213,9 @@ void PrettyPrinter::endVisit(ASTInputExpr *element) {
 void PrettyPrinter::endVisit(ASTFunAppExpr *element) {
   auto actualsString =
       joinWithDelim(visitResults, ", ", element->getActuals().size(), 1);
-  visitResults.back() += "(" + actualsString + ")";
+  visitResults.back() =
+      operand(element->getFunction(), visitResults.back(), POSTFIX) + "(" +
+      actualsString + ")";
 }
 
 void PrettyPrinter::endVisit(ASTAllocExpr *element) {
@@ -351,3 +427,103 @@ void PrettyPrinter::endVisit(ASTDestroyStmt *element) {
   visitResults.push_back(indent() + "/* destroy " + element->getVar()->getName() + " */");
 }
 
+// SOP pretty-printer implementations
+
+void PrettyPrinter::endVisit(ASTSeqLitExpr *element) {
+  auto n = element->getElements().size();
+  std::string elemsString = n == 0 ? "" : joinWithDelim(visitResults, ", ", n, 1);
+  visitResults.push_back("[" + elemsString + "]");
+}
+
+void PrettyPrinter::endVisit(ASTIndexExpr *element) {
+  std::string indexString = visitResults.back();
+  visitResults.pop_back();
+  std::string baseString =
+      operand(element->getBase(), visitResults.back(), POSTFIX);
+  visitResults.pop_back();
+  visitResults.push_back(baseString + "[" + indexString + "]");
+}
+
+/*
+ * Only present bounds pushed a string, so pop the end, then the start, only if
+ * they exist. The colon always prints, so a slice never prints as an index.
+ */
+void PrettyPrinter::endVisit(ASTSliceExpr *element) {
+  std::string endString;
+  if (element->getEnd() != nullptr) {
+    endString = visitResults.back();
+    visitResults.pop_back();
+  }
+  std::string startString;
+  if (element->getStart() != nullptr) {
+    startString = visitResults.back();
+    visitResults.pop_back();
+  }
+  std::string baseString =
+      operand(element->getBase(), visitResults.back(), POSTFIX);
+  visitResults.pop_back();
+  visitResults.push_back(baseString + "[" + startString + ":" + endString + "]");
+}
+
+void PrettyPrinter::endVisit(ASTLengthExpr *element) {
+  std::string operandString = visitResults.back();
+  visitResults.pop_back();
+  visitResults.push_back("#" + operandString);
+}
+
+void PrettyPrinter::endVisit(ASTLambdaExpr *element) {
+  std::string bodyString = visitResults.back();
+  visitResults.pop_back();
+  auto paramsString =
+      joinWithDelim(visitResults, ", ", element->getParams().size(), 1);
+  visitResults.push_back("(" + paramsString + ") => " + bodyString);
+}
+
+/*
+ * As for while: the body is indented one level deeper, but the header
+ * expressions are not, since expressions never indent.
+ */
+bool PrettyPrinter::visit(ASTRangeForStmt *element) {
+  indentLevel++;
+  return true;
+}
+
+void PrettyPrinter::endVisit(ASTRangeForStmt *element) {
+  std::string bodyString = visitResults.back();
+  visitResults.pop_back();
+  std::string stepString;
+  if (element->getStep() != nullptr) {
+    stepString = " by " + visitResults.back();
+    visitResults.pop_back();
+  }
+  std::string highString = visitResults.back();
+  visitResults.pop_back();
+  std::string lowString = visitResults.back();
+  visitResults.pop_back();
+  std::string binderString = visitResults.back();
+  visitResults.pop_back();
+
+  indentLevel--;
+
+  visitResults.push_back(indent() + "for (" + binderString + " : " + lowString +
+                         " .. " + highString + stepString + ")\n" + bodyString);
+}
+
+bool PrettyPrinter::visit(ASTSeqForStmt *element) {
+  indentLevel++;
+  return true;
+}
+
+void PrettyPrinter::endVisit(ASTSeqForStmt *element) {
+  std::string bodyString = visitResults.back();
+  visitResults.pop_back();
+  std::string seqString = visitResults.back();
+  visitResults.pop_back();
+  std::string binderString = visitResults.back();
+  visitResults.pop_back();
+
+  indentLevel--;
+
+  visitResults.push_back(indent() + "for (" + binderString + " : " + seqString +
+                         ")\n" + bodyString);
+}

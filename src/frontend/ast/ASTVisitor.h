@@ -81,4 +81,21 @@ public:
   virtual void endVisit(ASTWildcardPattern *element) {}
   virtual bool visit(ASTCtorPattern *element) { return true; }
   virtual void endVisit(ASTCtorPattern *element) {}
+
+  // SOP extensions relative to TOP
+
+  virtual bool visit(ASTSeqLitExpr *element) { return true; }
+  virtual void endVisit(ASTSeqLitExpr *element) {}
+  virtual bool visit(ASTIndexExpr *element) { return true; }
+  virtual void endVisit(ASTIndexExpr *element) {}
+  virtual bool visit(ASTSliceExpr *element) { return true; }
+  virtual void endVisit(ASTSliceExpr *element) {}
+  virtual bool visit(ASTLengthExpr *element) { return true; }
+  virtual void endVisit(ASTLengthExpr *element) {}
+  virtual bool visit(ASTRangeForStmt *element) { return true; }
+  virtual void endVisit(ASTRangeForStmt *element) {}
+  virtual bool visit(ASTSeqForStmt *element) { return true; }
+  virtual void endVisit(ASTSeqForStmt *element) {}
+  virtual bool visit(ASTLambdaExpr *element) { return true; }
+  virtual void endVisit(ASTLambdaExpr *element) {}
 };

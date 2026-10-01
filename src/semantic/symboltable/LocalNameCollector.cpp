@@ -2,12 +2,41 @@
 #include "SemanticError.h"
 #include "../SemanticLogging.h"
 
-std::map<ASTDeclNode *, std::map<std::string, ASTDeclNode *>>
-LocalNameCollector::build(
+namespace {
+
+// "Symbol error line L in column C: <what>", located at `at`.
+SemanticError symbolError(ASTNode *at, const std::string &what) {
+  return SemanticError("Symbol error line " + std::to_string(at->getLine()) +
+                       " in column " + std::to_string(at->getColumn()) + ": " +
+                       what + "\n");
+}
+
+} // namespace
+
+LocalNameCollector::Result LocalNameCollector::build(
     ASTProgram *p, std::map<std::string, std::pair<ASTDeclNode *, bool>> fMap) {
   LocalNameCollector visitor(fMap);
   p->accept(&visitor);
-  return visitor.lMap;
+  return std::move(visitor.result);
+}
+
+/*
+ * The body is walked here, between the push and the pop, and false skips the
+ * default traversal. The parameters are therefore never visited, so
+ * endVisit(ASTDeclNode) never mistakes them for function locals.
+ */
+bool LocalNameCollector::visit(ASTLambdaExpr *element) {
+  std::map<std::string, ASTDeclNode *> scope;
+  for (auto *param : element->getParams()) {
+    if (!scope.emplace(param->getName(), param).second)
+      throw symbolError(param, param->getName() +
+                                   " duplicated in lambda parameter list");
+  }
+  result.lambdaOrder.push_back(element);
+  lambdaStack.push_back(std::move(scope));
+  element->getBody()->accept(this);
+  lambdaStack.pop_back();
+  return false;
 }
 
 bool LocalNameCollector::visit(ASTFunction *element) {
@@ -23,8 +52,7 @@ void LocalNameCollector::endVisit(ASTFunction *element) {
   SEMANTIC_LOG(2, "symbol-table")
       << "add function=" << decl->getName() << " line=" << decl->getLine()
       << " column=" << decl->getColumn();
-  lMap.insert(std::pair<ASTDeclNode *, std::map<std::string, ASTDeclNode *>>(
-      decl, curMap));
+  result.locals.emplace(decl, curMap);
 }
 
 void LocalNameCollector::endVisit(ASTDeclNode *element) {
@@ -44,29 +72,54 @@ void LocalNameCollector::endVisit(ASTDeclNode *element) {
           << " column=" << element->getColumn();
         curMap[element->getName()] = element;
       } else {
-        throw SemanticError(
-            "Symbol error line " + std::to_string(element->getLine()) +
-            " in column " + std::to_string(element->getColumn()) + ": " +
-            element->getName() + " redeclared in function " + funName + "\n");
+        throw symbolError(element, element->getName() +
+                                       " redeclared in function " + funName);
       }
     } else {
-      throw SemanticError(
-          "Symbol error line " + std::to_string(element->getLine()) +
-          " in column " + std::to_string(element->getColumn()) + ": " +
-          element->getName() + " already declared as function\n");
+      throw symbolError(element,
+                        element->getName() + " already declared as function");
     }
   }
 }
 
 void LocalNameCollector::endVisit(ASTVariableExpr *element) {
-  if (fMap.count(element->getName()) == 0) {
-    if (curMap.count(element->getName()) == 0) {
-      throw SemanticError(
-          "Symbol error line " + std::to_string(element->getLine()) +
-          " in column " + std::to_string(element->getColumn()) + ": " +
-          element->getName() + " undeclared in function " + funName + "\n");
+  const auto &name = element->getName();
+  for (auto it = lambdaStack.rbegin(); it != lambdaStack.rend(); ++it) {
+    auto found = it->find(name);
+    if (found != it->end()) {
+      result.resolvedUses[element] = found->second;
+      return;
     }
   }
+  auto local = curMap.find(name);
+  if (local != curMap.end()) {
+    result.resolvedUses[element] = local->second;
+    return;
+  }
+  auto function = fMap.find(name);
+  if (function != fMap.end()) {
+    result.resolvedUses[element] = function->second.first;
+    return;
+  }
+  throw symbolError(element, name + " undeclared in function " + funName);
+}
+
+// No local may share a function's name (endVisit(ASTDeclNode)), so a binder
+// found among the functions cannot also be a local.
+void LocalNameCollector::checkLoopBinder(ASTVariableExpr *binder) {
+  const auto &name = binder->getName();
+  if (fMap.count(name) != 0)
+    throw symbolError(binder, name + " is a function, not a loop binder");
+}
+
+bool LocalNameCollector::visit(ASTRangeForStmt *element) {
+  checkLoopBinder(element->getBinder());
+  return true;
+}
+
+bool LocalNameCollector::visit(ASTSeqForStmt *element) {
+  checkLoopBinder(element->getBinder());
+  return true;
 }
 
 // ---- Case arm binding scoping ----

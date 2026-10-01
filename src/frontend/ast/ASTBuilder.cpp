@@ -593,6 +593,151 @@ Any ASTBuilder::visitAssignStmt(TOPParser::AssignStmtContext *ctx) {
   return "";
 }
 
+// SOP extensions relative to TOP
+
+namespace {
+
+/* A loop binder or lambda parameter records its own identifier token, not the
+ * token that starts the enclosing construct (D2-R45). */
+void setLocation(ASTNode *node, antlr4::Token *token) {
+  node->setLocation(token->getLine(), token->getCharPositionInLine());
+}
+
+/* A for binder is a use of an existing name, so it is a variable expression
+ * rather than a declaration (D2-R22). */
+std::shared_ptr<ASTVariableExpr> makeBinder(antlr4::tree::TerminalNode *id) {
+  auto binder = std::make_shared<ASTVariableExpr>(id->getText());
+  setLocation(binder.get(), id->getSymbol());
+  return binder;
+}
+
+} // namespace
+
+Any ASTBuilder::visitSeqLitExpr(TOPParser::SeqLitExprContext *ctx) {
+  std::vector<std::shared_ptr<ASTExpr>> elements;
+  for (auto e : ctx->expr()) {
+    visit(e);
+    elements.push_back(visitedExpr);
+  }
+  visitedExpr = std::make_shared<ASTSeqLitExpr>(elements);
+
+  LOG_S(1) << "Built AST node " << *visitedExpr;
+
+  // Set source location
+  setLocation(visitedExpr.get(), ctx->getStart());
+  return "";
+}
+
+Any ASTBuilder::visitIndexExpr(TOPParser::IndexExprContext *ctx) {
+  visit(ctx->expr(0));
+  auto base = visitedExpr;
+  visit(ctx->expr(1));
+  auto index = visitedExpr;
+  visitedExpr = std::make_shared<ASTIndexExpr>(base, index);
+
+  LOG_S(1) << "Built AST node " << *visitedExpr;
+
+  // Set source location: the base's first token
+  setLocation(visitedExpr.get(), ctx->getStart());
+  return "";
+}
+
+/*
+ * The grammar labels the optional bounds lo and hi, so each is nullptr when
+ * omitted. ctx->expr() cannot be used: s[lo:] and s[:hi] both give [s, bound].
+ */
+Any ASTBuilder::visitSliceExpr(TOPParser::SliceExprContext *ctx) {
+  visit(ctx->expr(0));
+  auto base = visitedExpr;
+
+  std::shared_ptr<ASTExpr> start = nullptr;
+  if (ctx->lo != nullptr) {
+    visit(ctx->lo);
+    start = visitedExpr;
+  }
+  std::shared_ptr<ASTExpr> end = nullptr;
+  if (ctx->hi != nullptr) {
+    visit(ctx->hi);
+    end = visitedExpr;
+  }
+  visitedExpr = std::make_shared<ASTSliceExpr>(base, start, end);
+
+  LOG_S(1) << "Built AST node " << *visitedExpr;
+
+  // Set source location: the base's first token
+  setLocation(visitedExpr.get(), ctx->getStart());
+  return "";
+}
+
+Any ASTBuilder::visitLengthExpr(TOPParser::LengthExprContext *ctx) {
+  visit(ctx->expr());
+  visitedExpr = std::make_shared<ASTLengthExpr>(visitedExpr);
+
+  LOG_S(1) << "Built AST node " << *visitedExpr;
+
+  // Set source location
+  setLocation(visitedExpr.get(), ctx->getStart());
+  return "";
+}
+
+Any ASTBuilder::visitLambdaExpr(TOPParser::LambdaExprContext *ctx) {
+  std::vector<std::shared_ptr<ASTDeclNode>> params;
+  for (auto id : ctx->IDENTIFIER()) {
+    auto param = std::make_shared<ASTDeclNode>(id->getText());
+    setLocation(param.get(), id->getSymbol());
+    params.push_back(param);
+  }
+  visit(ctx->expr());
+  auto body = visitedExpr;
+  visitedExpr = std::make_shared<ASTLambdaExpr>(params, body);
+
+  LOG_S(1) << "Built AST node " << *visitedExpr;
+
+  // Set source location: the lambda's '('
+  setLocation(visitedExpr.get(), ctx->getStart());
+  return "";
+}
+
+Any ASTBuilder::visitRangeForStmt(TOPParser::RangeForStmtContext *ctx) {
+  auto binder = makeBinder(ctx->IDENTIFIER());
+  visit(ctx->expr(0));
+  auto low = visitedExpr;
+  visit(ctx->expr(1));
+  auto high = visitedExpr;
+
+  // by is optional
+  std::shared_ptr<ASTExpr> step = nullptr;
+  if (ctx->KBY() != nullptr) {
+    visit(ctx->expr(2));
+    step = visitedExpr;
+  }
+
+  visit(ctx->statement());
+  auto body = visitedStmt;
+  visitedStmt = std::make_shared<ASTRangeForStmt>(binder, low, high, step, body);
+
+  LOG_S(1) << "Built AST node " << *visitedStmt;
+
+  // Set source location
+  setLocation(visitedStmt.get(), ctx->getStart());
+  return "";
+}
+
+Any ASTBuilder::visitSeqForStmt(TOPParser::SeqForStmtContext *ctx) {
+  auto binder = makeBinder(ctx->IDENTIFIER());
+  visit(ctx->expr());
+  auto sequence = visitedExpr;
+  visit(ctx->statement());
+  auto body = visitedStmt;
+  visitedStmt = std::make_shared<ASTSeqForStmt>(binder, sequence, body);
+
+  LOG_S(1) << "Built AST node " << *visitedStmt;
+
+  // Set source location
+  setLocation(visitedStmt.get(), ctx->getStart());
+  return "";
+}
+
 std::string ASTBuilder::generateSHA256(std::string tohash) {
   std::vector<unsigned char> hash(picosha2::k_digest_size);
   picosha2::hash256(tohash.begin(), tohash.end(), hash.begin(), hash.end());

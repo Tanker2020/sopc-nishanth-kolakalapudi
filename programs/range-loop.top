@@ -1,6 +1,6 @@
-// Numeric-range for, with and without by (Deliverable 1).
+// Numeric range with an optional step.
 main() {
-  var x;
+  var x, i;
   x = 0;
   for (i : 1 .. 5) { x = x + i; }
   for (i : 1 .. 5 by 2) { x = x + i; }

@@ -63,6 +63,21 @@ std::string nodeLabel(ASTNode *node) {
     return "ErrorStmt";
   if (dynamic_cast<ASTDestroyStmt *>(node))
     return "DestroyStmt";
+  // SOP extensions relative to TOP
+  if (dynamic_cast<ASTSeqLitExpr *>(node))
+    return "SequenceLiteral";
+  if (dynamic_cast<ASTIndexExpr *>(node))
+    return "IndexExpr";
+  if (dynamic_cast<ASTSliceExpr *>(node))
+    return "SliceExpr";
+  if (dynamic_cast<ASTLengthExpr *>(node))
+    return "LengthExpr";
+  if (dynamic_cast<ASTRangeForStmt *>(node))
+    return "RangeForStmt";
+  if (dynamic_cast<ASTSeqForStmt *>(node))
+    return "SeqForStmt";
+  if (dynamic_cast<ASTLambdaExpr *>(node))
+    return "LambdaExpr";
   return "ASTNode: " + render(*node);
 }
 
@@ -132,6 +147,40 @@ std::string childRole(ASTNode *parent, std::size_t index) {
     return indexedRole("binding", index);
   if (dynamic_cast<ASTBlockStmt *>(parent))
     return indexedRole("statement", index);
+  // SOP extensions relative to TOP
+  if (dynamic_cast<ASTSeqLitExpr *>(parent))
+    return indexedRole("element", index);
+  if (dynamic_cast<ASTIndexExpr *>(parent))
+    return index == 0 ? "base" : "index";
+  if (dynamic_cast<ASTLengthExpr *>(parent))
+    return "operand";
+  if (dynamic_cast<ASTSeqForStmt *>(parent)) {
+    if (index == 0)
+      return "binder";
+    return index == 1 ? "sequence" : "body";
+  }
+  if (auto *lambda = dynamic_cast<ASTLambdaExpr *>(parent)) {
+    const auto paramCount = lambda->getParams().size();
+    return index < paramCount ? indexedRole("parameter", index) : "body";
+  }
+  // Absent optional children are not in getChildren(), so a position does not
+  // name a role: in s[:hi], child 1 is the end. Match the child itself.
+  if (auto *slice = dynamic_cast<ASTSliceExpr *>(parent)) {
+    auto *child = parent->getChildren().at(index).get();
+    if (child == slice->getStart())
+      return "start";
+    return child == slice->getEnd() ? "end" : "base";
+  }
+  if (auto *range = dynamic_cast<ASTRangeForStmt *>(parent)) {
+    auto *child = parent->getChildren().at(index).get();
+    if (child == range->getBinder())
+      return "binder";
+    if (child == range->getLow())
+      return "low";
+    if (child == range->getHigh())
+      return "high";
+    return child == range->getStep() ? "step" : "body";
+  }
   return indexedRole("child", index);
 }
 } // namespace

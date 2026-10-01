@@ -17,6 +17,7 @@ class ASTFunction;
 class ASTOutputStmt;
 class ASTProgram;
 class ASTReturnStmt;
+class ASTSeqForStmt;
 class OwnershipClassifier;
 class SymbolTable;
 class TypeInference;
@@ -29,12 +30,12 @@ class TypeInference;
  *
  * | value                                  | may appear                                   | elsewhere                       |
  * | -------------------------------------- | -------------------------------------------- | ------------------------------- |
- * | `&x`                                   | as a call argument                           | borrow-position                 |
+ * | `&x`                                   | as a call argument or sequence-for iterable  | borrow-position                 |
  * | a borrow-derived call result           | as a call argument, under `*`                | borrow-escape (assignment, return, constructor payload) |
  * | an alias: an Own-typed `*e` on a borrow, or an Own-typed binder of `case *e` | under `&`, under `*`, as a `case *` scrutinee, as a write target `*e = v` (Copy slot) | alias-move-out, alias-binder, alias-overwrite |
  *
  * check() runs with the weeding passes, before types, and needs no types:
- * `&x` is a borrow syntactically. It names the position where it can (an
+ * `&x` is a borrow syntactically. It names positions where it cannot appear (an
  * operand of arithmetic or comparison, the argument of `output` or `error`, a
  * `return`) and otherwise reports the general rule.
  *
@@ -45,8 +46,8 @@ class TypeInference;
  * each call, so it returns a Copy requirement on the formal instead of
  * rejecting.
  *
- * Because every borrow is call-scoped, no region analysis is needed: a borrow
- * is dead when its callee returns.
+ * Direct call borrows end when their callee returns. The lifetime of a
+ * sequence-for borrow is determined by later ownership analysis.
  */
 class BorrowChecker : public ASTVisitor {
 public:
@@ -76,7 +77,7 @@ public:
       std::map<ASTDeclNode *,
                std::vector<FunctionEffectSummaries::FormalRequirement>>;
 
-  /*! \brief Before types: `&x` only as a call argument. */
+  /*! \brief Before types: direct `&x` in a call or sequence-for iterable. */
   static void check(ASTProgram *p);
 
   /*! \brief After summaries: borrow-derived values and aliases. Returns the
@@ -97,7 +98,7 @@ private:
 
   BorrowChecker() = default;
 
-  // Set of ASTBorrowExpr nodes that appear as direct arguments of a call.
+  // Direct borrows in a call argument or sequence-for's iterated position.
   std::set<ASTBorrowExpr *> approvedBorrows;
   std::vector<BorrowTraceEvent> trace;
   std::vector<BorrowProvenanceEvent> provenance;
@@ -105,6 +106,7 @@ private:
   static std::vector<BorrowProvenanceEvent> lastProvenance;
 
   bool visit(ASTFunAppExpr *element) override;
+  bool visit(ASTSeqForStmt *element) override;
   bool visit(ASTBinaryExpr *element) override;
   bool visit(ASTOutputStmt *element) override;
   bool visit(ASTErrorStmt *element) override;

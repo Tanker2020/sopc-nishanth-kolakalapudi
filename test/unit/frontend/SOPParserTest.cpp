@@ -841,11 +841,11 @@ TEST_CASE("SOP Parser: .. as expression is a focused parse error",
 TEST_CASE("SOP Parser: programs directory files parse", "[SOP Parser]") {
   const auto dir = std::filesystem::path(__FILE__).parent_path().parent_path()
                        .parent_path()
-                       .parent_path() /
-                   "programs";
-  const char *files[] = {"seq-index.top",     "range-loop.top",
-                         "borrow-seq.top",    "lambda-value.top",
-                         "seq-and-lambda.top", "semantic-later.top"};
+                       .parent_path() / "programs";
+  const char *files[] = {"seq-index.top",   "seq-slice.top",
+                         "range-loop.top",  "borrow-seq.top",
+                         "lambda-value.top", "seq-and-lambda.top",
+                         "semantic-later.top"};
   for (const char *name : files) {
     std::ifstream in(dir / name);
     REQUIRE(in.good());

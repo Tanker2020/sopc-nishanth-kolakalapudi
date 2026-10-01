@@ -1,4 +1,4 @@
-// Lambda value (Deliverable 1).
+// Lambda values, a nested lambda, and a parenthesized lambda callee.
 main() {
   var f, g, h;
   f = (x) => x + 1;

@@ -2,6 +2,7 @@
 #include "FunctionNameCollector.h"
 #include "LocalNameCollector.h"
 #include "TypeNameCollector.h"
+#include "PrettyPrinter.h"
 #include "../SemanticLogging.h"
 
 #include <sstream>
@@ -9,16 +10,17 @@
 std::shared_ptr<SymbolTable> SymbolTable::build(ASTProgram *p) {
   SEMANTIC_LOG(1, "symbol-table") << "start";
   auto fMap = FunctionNameCollector::build(p);
-  auto lMap = LocalNameCollector::build(p, fMap);
+  auto localResult = LocalNameCollector::build(p, fMap);
   auto [tMap, cMap] = TypeNameCollector::build(p);
   std::size_t localCount = 0;
-  for (const auto &scope : lMap) {
+  for (const auto &scope : localResult.locals) {
     localCount += scope.second.size();
   }
   SEMANTIC_LOG(1, "symbol-table")
       << "complete functions=" << fMap.size() << " locals=" << localCount
       << " types=" << tMap.size() << " constructors=" << cMap.size();
-  return std::make_shared<SymbolTable>(fMap, lMap, tMap, cMap);
+  return std::make_shared<SymbolTable>(std::move(fMap), std::move(localResult),
+                                       std::move(tMap), std::move(cMap));
 }
 
 ASTDeclNode *SymbolTable::getFunction(std::string s) {
@@ -70,6 +72,17 @@ std::vector<ASTDeclNode *> SymbolTable::getLocals(ASTDeclNode *f) {
   return localDecls;
 }
 
+// The AST already holds each lambda's parameter declarations; the table does
+// not keep a second copy.
+std::vector<ASTDeclNode *> SymbolTable::getLambdaParams(ASTLambdaExpr *lambda) {
+  return lambda->getParams();
+}
+
+ASTDeclNode *SymbolTable::resolve(ASTVariableExpr *use) {
+  auto found = resolvedUses.find(use);
+  return found == resolvedUses.end() ? nullptr : found->second;
+}
+
 ASTSumTypeDecl *SymbolTable::getSumType(std::string name) {
   auto it = typeNames.find(name);
   return it == typeNames.end() ? nullptr : it->second;
@@ -106,11 +119,35 @@ void SymbolTable::print(std::ostream &s) {
   }
   s << "}\n";
 
+  auto lambdaLabel = [](ASTLambdaExpr *lambda) {
+    return PrettyPrinter::printExpr(lambda) + " @" +
+           std::to_string(lambda->getLine()) + ":" +
+           std::to_string(lambda->getColumn());
+  };
+  if (!lambdaOrder.empty()) {
+    s << "Lambdas : {";
+    sep = "";
+    for (auto *lambda : lambdaOrder) {
+      s << sep << lambdaLabel(lambda);
+      sep = ", ";
+    }
+    s << "}\n";
+  }
+
   for (const auto &f : localNames) {
     s << "Locals for function " + f.first->getName() + " : {";
     sep = "";
     for (const auto &l : f.second) {
       s << sep << l.first;
+      sep = ", ";
+    }
+    s << "}\n";
+  }
+  for (auto *lambda : lambdaOrder) {
+    s << "Params for lambda " << lambdaLabel(lambda) << " : {";
+    sep = "";
+    for (auto *param : lambda->getParams()) {
+      s << sep << param->getName();
       sep = ", ";
     }
     s << "}\n";

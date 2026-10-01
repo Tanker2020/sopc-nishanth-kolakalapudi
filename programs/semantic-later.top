@@ -1,8 +1,9 @@
-// Parses, but is intended to fail later semantic analysis (Deliverable 1).
-// #1 takes the length of an integer; for (e : 1) iterates a non-sequence.
+// These expressions are well-formed but have later-phase type errors.
 main() {
-  var x;
+  var x, e, f;
   x = #1;
   for (e : 1) { x = e; }
+  f = (a, b) => a + b;
+  x = f(1);
   return x;
 }
