@@ -1,0 +1,6 @@
+main() {
+  var f, g;
+  f = (x, y) => x * y + 1;
+  g = (x) => (y) => f(x, y);
+  return g(2)(3);
+}

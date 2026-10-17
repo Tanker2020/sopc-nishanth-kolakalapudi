@@ -1,0 +1,32 @@
+Program
+└── function[0]: Function: main
+    ├── name: Declaration: main
+    ├── declaration[0]: DeclarationStmt: var f, g;
+    │   ├── binding[0]: Declaration: f
+    │   └── binding[1]: Declaration: g
+    ├── statement[0]: AssignStmt
+    │   ├── lhs: VariableExpr: f
+    │   └── rhs: LambdaExpr
+    │       ├── parameter[0]: Declaration: x
+    │       ├── parameter[1]: Declaration: y
+    │       └── body: BinaryExpr: +
+    │           ├── lhs: BinaryExpr: *
+    │           │   ├── lhs: VariableExpr: x
+    │           │   └── rhs: VariableExpr: y
+    │           └── rhs: IntegerLiteral: 1
+    ├── statement[1]: AssignStmt
+    │   ├── lhs: VariableExpr: g
+    │   └── rhs: LambdaExpr
+    │       ├── parameter[0]: Declaration: x
+    │       └── body: LambdaExpr
+    │           ├── parameter[0]: Declaration: y
+    │           └── body: CallExpr
+    │               ├── callee: VariableExpr: f
+    │               ├── argument[0]: VariableExpr: x
+    │               └── argument[1]: VariableExpr: y
+    └── statement[2]: ReturnStmt
+        └── value: CallExpr
+            ├── callee: CallExpr
+            │   ├── callee: VariableExpr: g
+            │   └── argument[0]: IntegerLiteral: 2
+            └── argument[0]: IntegerLiteral: 3

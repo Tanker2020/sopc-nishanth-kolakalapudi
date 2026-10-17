@@ -591,6 +591,8 @@ public class TOPParser extends Parser {
 	}
 	@SuppressWarnings("CheckReturnValue")
 	public static class SliceExprContext extends ExprContext {
+		public ExprContext lo;
+		public ExprContext hi;
 		public List<ExprContext> expr() {
 			return getRuleContexts(ExprContext.class);
 		}
@@ -1081,7 +1083,7 @@ public class TOPParser extends Parser {
 						if ((((_la) & ~0x3f) == 0 && ((1L << _la) & 5497572979202L) != 0)) {
 							{
 							setState(204);
-							expr(0);
+							((SliceExprContext)_localctx).lo = expr(0);
 							}
 						}
 
@@ -1093,7 +1095,7 @@ public class TOPParser extends Parser {
 						if ((((_la) & ~0x3f) == 0 && ((1L << _la) & 5497572979202L) != 0)) {
 							{
 							setState(208);
-							expr(0);
+							((SliceExprContext)_localctx).hi = expr(0);
 							}
 						}
 

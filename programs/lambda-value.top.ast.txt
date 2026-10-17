@@ -1,0 +1,39 @@
+Program
+└── function[0]: Function: main
+    ├── name: Declaration: main
+    ├── declaration[0]: DeclarationStmt: var f, g, h;
+    │   ├── binding[0]: Declaration: f
+    │   ├── binding[1]: Declaration: g
+    │   └── binding[2]: Declaration: h
+    ├── statement[0]: AssignStmt
+    │   ├── lhs: VariableExpr: f
+    │   └── rhs: LambdaExpr
+    │       ├── parameter[0]: Declaration: x
+    │       └── body: BinaryExpr: +
+    │           ├── lhs: VariableExpr: x
+    │           └── rhs: IntegerLiteral: 1
+    ├── statement[1]: AssignStmt
+    │   ├── lhs: VariableExpr: g
+    │   └── rhs: LambdaExpr
+    │       ├── parameter[0]: Declaration: x
+    │       ├── parameter[1]: Declaration: y
+    │       └── body: BinaryExpr: +
+    │           ├── lhs: VariableExpr: x
+    │           └── rhs: VariableExpr: y
+    ├── statement[2]: AssignStmt
+    │   ├── lhs: VariableExpr: h
+    │   └── rhs: LambdaExpr
+    │       ├── parameter[0]: Declaration: x
+    │       └── body: LambdaExpr
+    │           ├── parameter[0]: Declaration: y
+    │           └── body: BinaryExpr: +
+    │               ├── lhs: VariableExpr: x
+    │               └── rhs: VariableExpr: y
+    └── statement[3]: ReturnStmt
+        └── value: CallExpr
+            ├── callee: LambdaExpr
+            │   ├── parameter[0]: Declaration: x
+            │   └── body: BinaryExpr: +
+            │       ├── lhs: VariableExpr: x
+            │       └── rhs: IntegerLiteral: 1
+            └── argument[0]: IntegerLiteral: 5

@@ -1,0 +1,32 @@
+Program
+└── function[0]: Function: main
+    ├── name: Declaration: main
+    ├── declaration[0]: DeclarationStmt: var x, i;
+    │   ├── binding[0]: Declaration: x
+    │   └── binding[1]: Declaration: i
+    ├── statement[0]: AssignStmt
+    │   ├── lhs: VariableExpr: x
+    │   └── rhs: IntegerLiteral: 0
+    ├── statement[1]: RangeForStmt
+    │   ├── binder: VariableExpr: i
+    │   ├── low: IntegerLiteral: 1
+    │   ├── high: IntegerLiteral: 5
+    │   └── body: BlockStmt
+    │       └── statement[0]: AssignStmt
+    │           ├── lhs: VariableExpr: x
+    │           └── rhs: BinaryExpr: +
+    │               ├── lhs: VariableExpr: x
+    │               └── rhs: VariableExpr: i
+    ├── statement[2]: RangeForStmt
+    │   ├── binder: VariableExpr: i
+    │   ├── low: IntegerLiteral: 1
+    │   ├── high: IntegerLiteral: 5
+    │   ├── step: IntegerLiteral: 2
+    │   └── body: BlockStmt
+    │       └── statement[0]: AssignStmt
+    │           ├── lhs: VariableExpr: x
+    │           └── rhs: BinaryExpr: +
+    │               ├── lhs: VariableExpr: x
+    │               └── rhs: VariableExpr: i
+    └── statement[3]: ReturnStmt
+        └── value: VariableExpr: x

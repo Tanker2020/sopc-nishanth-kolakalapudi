@@ -1,0 +1,33 @@
+Program
+└── function[0]: Function: main
+    ├── name: Declaration: main
+    ├── declaration[0]: DeclarationStmt: var x, e, f;
+    │   ├── binding[0]: Declaration: x
+    │   ├── binding[1]: Declaration: e
+    │   └── binding[2]: Declaration: f
+    ├── statement[0]: AssignStmt
+    │   ├── lhs: VariableExpr: x
+    │   └── rhs: LengthExpr
+    │       └── operand: IntegerLiteral: 1
+    ├── statement[1]: SeqForStmt
+    │   ├── binder: VariableExpr: e
+    │   ├── sequence: IntegerLiteral: 1
+    │   └── body: BlockStmt
+    │       └── statement[0]: AssignStmt
+    │           ├── lhs: VariableExpr: x
+    │           └── rhs: VariableExpr: e
+    ├── statement[2]: AssignStmt
+    │   ├── lhs: VariableExpr: f
+    │   └── rhs: LambdaExpr
+    │       ├── parameter[0]: Declaration: a
+    │       ├── parameter[1]: Declaration: b
+    │       └── body: BinaryExpr: +
+    │           ├── lhs: VariableExpr: a
+    │           └── rhs: VariableExpr: b
+    ├── statement[3]: AssignStmt
+    │   ├── lhs: VariableExpr: x
+    │   └── rhs: CallExpr
+    │       ├── callee: VariableExpr: f
+    │       └── argument[0]: IntegerLiteral: 1
+    └── statement[4]: ReturnStmt
+        └── value: VariableExpr: x
