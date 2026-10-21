@@ -64,6 +64,15 @@ public:
   void endVisit(ASTSliceExpr *element) override;
   void endVisit(ASTLengthExpr *element) override;
   void endVisit(ASTRangeForStmt *element) override;
+  void endVisit(ASTSeqForStmt *element) override;
+
+  /*! \brief A second type variable for \p n: its element type.
+   *
+   * astToVar(n) is n's own type, so a rule that needs another unknown for the
+   * same node (the element type of `[]`, `#e`, `e[a:b]`, or a sequence for's
+   * iterable) uses this one.
+   */
+  static std::shared_ptr<TopType> elementVar(ASTNode *n);
 
 protected:
   std::shared_ptr<ConstraintHandler> constraintHandler;
@@ -77,13 +86,6 @@ protected:
    */
   void constrainPattern(ASTPattern *pat, std::shared_ptr<TopType> slotType,
                          ASTNode *anchor);
-
-  /*! \brief A second type variable for \p n: its element type.
-   *
-   * astToVar(n) is n's own type, so a rule that needs another unknown for the
-   * same node (the element type of `[]`, `#e`, or `e[a:b]`) uses this one.
-   */
-  std::shared_ptr<TopType> elementVar(ASTNode *n);
 
 private:
   std::stack<ASTDeclNode *> scope;

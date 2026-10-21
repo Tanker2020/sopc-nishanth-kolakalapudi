@@ -15,7 +15,9 @@
 #include "ASTIfStmt.h"
 #include "ASTOutputStmt.h"
 #include "ASTProgram.h"
+#include "ASTRangeForStmt.h"
 #include "ASTReturnStmt.h"
+#include "ASTSeqForStmt.h"
 #include "ASTSumCtorExpr.h"
 #include "ASTVariableExpr.h"
 #include "ASTWhileStmt.h"
@@ -52,6 +54,31 @@ std::string calleeName(ASTFunAppExpr *call) {
 
 bool isBorrow(ASTExpr *e) { return dynamic_cast<ASTBorrowExpr *>(e) != nullptr; }
 
+/* `&x` of a plain variable as a sequence for's iterable: the one borrow
+ * position besides a call argument (D3-R17). `&s[0]` and the like are not. */
+ASTBorrowExpr *loopBorrow(ASTSeqForStmt *loop) {
+  auto *borrow = dynamic_cast<ASTBorrowExpr *>(loop->getSequence());
+  if (borrow == nullptr ||
+      dynamic_cast<ASTVariableExpr *>(borrow->getVar()) == nullptr) {
+    return nullptr;
+  }
+  return borrow;
+}
+
+BorrowChecker::BorrowProvenanceEvent loopEvent(ASTBorrowExpr *borrow,
+                                               ASTSeqForStmt *loop) {
+  return {BorrowChecker::BorrowProvenanceEvent::Kind::Loop,
+          borrow->getLine(),
+          borrow->getColumn(),
+          repr(borrow),
+          0,
+          loop->getLine(),
+          loop->getColumn(),
+          repr(borrow),
+          "",
+          0};
+}
+
 void rejectPosition(int line, const char *where) {
   std::ostringstream oss;
   oss << "Borrow error on line " << line << ": borrow expression " << where
@@ -71,7 +98,7 @@ void rejectNotArgument(ASTBorrowExpr *element) {
 } // namespace
 
 // ===========================================================================
-// check(): before types, direct `&x` in a call argument
+// check(): before types, direct `&x` in a call argument or a for iterable
 // ===========================================================================
 
 // Pre-order: approve every direct borrow actual before its endVisit fires.
@@ -86,6 +113,15 @@ bool BorrowChecker::visit(ASTFunAppExpr *element) {
                      element->getColumn(), repr(borrow), calleeName(element),
                      index});
     }
+  }
+  return true;
+}
+
+// Pre-order, like a call: approve `for (e : &s)` before `&s` is visited.
+bool BorrowChecker::visit(ASTSeqForStmt *element) {
+  if (auto *borrow = loopBorrow(element)) {
+    approvedBorrows.insert(borrow);
+    addProvenance(provenance, loopEvent(borrow, element));
   }
   return true;
 }
@@ -152,6 +188,7 @@ public:
   void checkFunction(ASTFunction *f) {
     current = f;
     aliasNames.clear();
+    borrowedBinders.clear();
     requirements[f->getDecl()].assign(
         f->getFormals().size(), FunctionEffectSummaries::FormalRequirement{});
     for (auto *stmt : f->getStmts()) {
@@ -168,8 +205,9 @@ private:
   // (assigned, returned, passed, placed, computed with). Argument: a direct
   // call actual, where a borrow-derived value may flow. Reborrow, Deref, and
   // Scrutinee: under `&`, under `*`, and as a `case *` scrutinee, where an
-  // alias is only looked at.
-  enum class Ctx { Taken, Argument, Reborrow, Deref, Scrutinee };
+  // alias is only looked at. Iterable: what a sequence for walks, which may
+  // be `&s` (D3-R17).
+  enum class Ctx { Taken, Argument, Reborrow, Deref, Scrutinee, Iterable };
 
   struct BorrowOrigin {
     bool derived = false;
@@ -186,6 +224,8 @@ private:
   ASTFunction *current = nullptr;
   /// Names of alias binders in scope (the arms being checked).
   std::set<std::string> aliasNames;
+  /// Names of sequence-for binders that are borrows, in scope (D3-R18).
+  std::set<std::string> borrowedBinders;
 
   void checkStmt(ASTStmt *stmt) {
     if (auto *assign = dynamic_cast<ASTAssignStmt *>(stmt)) {
@@ -247,6 +287,34 @@ private:
       checkStmt(whileStmt->getBody());
       return;
     }
+    if (auto *rangeFor = dynamic_cast<ASTRangeForStmt *>(stmt)) {
+      checkExpr(rangeFor->getLow(), Ctx::Taken);
+      checkExpr(rangeFor->getHigh(), Ctx::Taken);
+      if (rangeFor->getStep() != nullptr) {
+        checkExpr(rangeFor->getStep(), Ctx::Taken);
+      }
+      checkStmt(rangeFor->getBody());
+      return;
+    }
+    if (auto *seqFor = dynamic_cast<ASTSeqForStmt *>(stmt)) {
+      if (auto *borrow = loopBorrow(seqFor)) {
+        addProvenance(provenance, loopEvent(borrow, seqFor));
+      }
+      checkExpr(seqFor->getSequence(), Ctx::Iterable);
+      // A binder over owned elements is a borrow of each one (D3-R16): like
+      // the binder of `case *e`, it may only be passed on.
+      auto saved = borrowedBinders;
+      auto *binder = seqFor->getBinder();
+      auto binderType = types->getInferredType(binder, current->getDecl());
+      if (dynamic_cast<const ReferenceType *>(binderType.get()) != nullptr) {
+        borrowedBinders.insert(binder->getName());
+      } else {
+        borrowedBinders.erase(binder->getName());
+      }
+      checkStmt(seqFor->getBody());
+      borrowedBinders = saved;
+      return;
+    }
     if (auto *ret = dynamic_cast<ASTReturnStmt *>(stmt)) {
       checkExpr(ret->getArg(), Ctx::Taken, "return");
       return;
@@ -274,6 +342,15 @@ private:
             << var->getName() << ").";
         RuleToggles::reject("alias-binder", oss.str());
       }
+      if (ctx == Ctx::Taken && borrowedBinders.count(var->getName()) > 0) {
+        std::ostringstream oss;
+        oss << "Ownership error on line " << var->getLine() << ": '"
+            << var->getName()
+            << "' borrows an element of the sequence its loop walks, and a "
+               "borrowed binder may not be stored; pass it on as a call "
+               "argument.";
+        RuleToggles::reject("loop-binder", oss.str());
+      }
     } else if (auto *deref = dynamic_cast<ASTDeRefExpr *>(expr)) {
       if (ctx == Ctx::Taken || ctx == Ctx::Argument) {
         checkDerefTaken(deref, "move");
@@ -281,7 +358,9 @@ private:
       checkExpr(deref->getPtr(), Ctx::Deref);
     } else if (auto *borrow = dynamic_cast<ASTBorrowExpr *>(expr)) {
       checkExpr(borrow->getVar(), Ctx::Reborrow);
-      bool approved = ctx == Ctx::Argument;
+      bool approved = ctx == Ctx::Argument ||
+                      (ctx == Ctx::Iterable &&
+                       dynamic_cast<ASTVariableExpr *>(borrow->getVar()));
       trace.push_back(
           {borrow->getLine(), borrow->getColumn(), repr(borrow), approved});
       if (!approved) {

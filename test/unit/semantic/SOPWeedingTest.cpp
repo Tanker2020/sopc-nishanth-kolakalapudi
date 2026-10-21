@@ -293,7 +293,7 @@ TEST_CASE("SOP Front End: D2-R27 range is still checked for shape",
 }
 
 // ===========================================================================
-// D2-R32  A sequence-for does not create a new borrow position.
+// D2-R32  A sequence-for creates no new borrow position (until D3-R17).
 // ===========================================================================
 
 TEST_CASE("SOP Front End: D2-R32 call argument in iterated expression accepted",
@@ -301,12 +301,15 @@ TEST_CASE("SOP Front End: D2-R32 call argument in iterated expression accepted",
   accepted<ASTSeqForStmt>("for (e : read(&s)) { x = e; }");
 }
 
+TEST_CASE("SOP Front End: D2-R32 a direct borrow of a variable since D3",
+          "[SOP Front End][D2-R32][pos]") {
+  // D3-R17: `&x` of a plain variable is the for iterable's borrow position.
+  accepted<ASTSeqForStmt>("for (e : &s) { x = e; }");
+}
+
 TEST_CASE("SOP Front End: D2-R32 invalid borrows in a sequence-for are "
           "rejected",
           "[SOP Front End][D2-R32][neg]") {
-  SECTION("a direct borrow of a variable") {
-    rejected("for (e : &s) { x = e; }", BORROW_POSITION);
-  }
   SECTION("a direct borrow of an indexed variable") {
     rejected("for (e : &s[0]) { x = e; }", BORROW_POSITION);
   }

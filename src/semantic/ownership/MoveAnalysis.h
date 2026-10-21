@@ -16,6 +16,7 @@ class ASTCaseArm;
 class ASTCaseStmt;
 class ASTDeRefExpr;
 class ASTPattern;
+class ASTSeqForStmt;
 class ASTFunction;
 class ASTVariableExpr;
 
@@ -126,6 +127,11 @@ private:
   DestructionPlan plan;
   /// Borrowed owners of each call whose actuals are being evaluated.
   std::vector<std::pair<ASTFunAppExpr *, std::set<ASTDeclNode *>>> heldBorrows;
+  /// Owners a sequence for borrows (`for (e : &s)`) while its body runs.
+  std::vector<std::pair<ASTSeqForStmt *, std::set<ASTDeclNode *>>> loopBorrows;
+
+  /*! \brief Reject moving \p decl while an enclosing for borrows it. */
+  void checkNotLoopBorrowed(ASTVariableExpr *varExpr, ASTDeclNode *decl) const;
   /// Variables moved so far in the current statement (for the message).
   std::set<ASTDeclNode *> movedInStmt;
   static std::vector<MoveTraceEvent> lastTrace;
@@ -166,7 +172,8 @@ private:
 
   /*! \brief A loop body may not change which Own variables are Owned. */
   static void assertLoopInvariant(const StateMap &preState,
-                                  const StateMap &bodyState, int line);
+                                  const StateMap &bodyState, int line,
+                                  const char *loop);
 
   /*! \brief Record the owned payloads \p pat discards with `_` in a
    *  consuming match; \p payload is the constructor parameter it matches,

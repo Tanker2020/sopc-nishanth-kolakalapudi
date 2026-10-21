@@ -20,7 +20,9 @@
 #include "ASTIfStmt.h"
 #include "ASTOutputStmt.h"
 #include "ASTProgram.h"
+#include "ASTRangeForStmt.h"
 #include "ASTReturnStmt.h"
+#include "ASTSeqForStmt.h"
 #include "ASTVariableExpr.h"
 #include "ASTWhileStmt.h"
 #include "SemanticError.h"
@@ -196,7 +198,34 @@ MoveAnalysis::StateMap MoveAnalysis::analyzeStmt(ASTStmt *stmt, StateMap state) 
       RuleToggles::reject("loop-condition", oss.str());
     }
     auto bodyState = analyzeStmt(whileStmt->getBody(), state);
-    assertLoopInvariant(state, bodyState, whileStmt->getLine());
+    assertLoopInvariant(state, bodyState, whileStmt->getLine(), "while");
+    return state;
+  }
+
+  // Range for: the bounds and step are ints, evaluated once; the body follows
+  // the while rule.
+  if (auto *rangeFor = dynamic_cast<ASTRangeForStmt *>(stmt)) {
+    evalExpr(rangeFor->getLow(), state);
+    evalExpr(rangeFor->getHigh(), state);
+    if (rangeFor->getStep() != nullptr) {
+      evalExpr(rangeFor->getStep(), state);
+    }
+    auto bodyState = analyzeStmt(rangeFor->getBody(), state);
+    assertLoopInvariant(state, bodyState, rangeFor->getLine(), "for");
+    return state;
+  }
+
+  // Sequence for: `&s` borrows s for the whole loop, so the body may not move
+  // it (D3-R17); otherwise the body follows the while rule. The binder is
+  // Copy (an element copy or a borrow), so it has no state of its own.
+  if (auto *seqFor = dynamic_cast<ASTSeqForStmt *>(stmt)) {
+    evalExpr(seqFor->getSequence(), state);
+    std::set<ASTDeclNode *> borrowed;
+    collectBorrowedOwners(seqFor->getSequence(), borrowed);
+    loopBorrows.push_back({seqFor, std::move(borrowed)});
+    auto bodyState = analyzeStmt(seqFor->getBody(), state);
+    loopBorrows.pop_back();
+    assertLoopInvariant(state, bodyState, seqFor->getLine(), "for");
     return state;
   }
 
@@ -374,6 +403,7 @@ MoveAnalysis::StateMap MoveAnalysis::analyzeAssign(ASTAssignStmt *stmt,
           << "' moved more than once on line " << stmt->getLine();
       RuleToggles::reject("use-after-move", oss.str());
     }
+    checkNotLoopBorrowed(rhsVar, rhsDecl);
     state[rhsDecl] = OwnershipState::Moved;
     trace.push_back({"move", rhsVar->getName(), stmt->getLine(),
                      "ownership moved from RHS variable"});
@@ -540,12 +570,27 @@ void MoveAnalysis::consumeVar(ASTVariableExpr *varExpr, ASTDeclNode *decl,
       RuleToggles::reject("call-held-borrow", oss.str());
     }
   }
+  checkNotLoopBorrowed(varExpr, decl);
   state[decl] = OwnershipState::Moved;
   movedInStmt.insert(decl);
   trace.push_back({"move", varExpr->getName(), varExpr->getLine(), reason});
   SEMANTIC_LOG(2, "move-analysis")
       << "line=" << varExpr->getLine() << " event=move variable="
       << varExpr->getName() << " reason=" << logReason;
+}
+
+void MoveAnalysis::checkNotLoopBorrowed(ASTVariableExpr *varExpr,
+                                        ASTDeclNode *decl) const {
+  for (const auto &[loop, owners] : loopBorrows) {
+    if (owners.count(decl) > 0) {
+      std::ostringstream oss;
+      oss << "Ownership error on line " << varExpr->getLine() << ": variable '"
+          << varExpr->getName() << "' is moved while the loop borrows it (for "
+          << "on line " << loop->getLine()
+          << "); a walked sequence must stay alive until the loop ends";
+      RuleToggles::reject("loop-held-borrow", oss.str());
+    }
+  }
 }
 
 void MoveAnalysis::noteUnboundReference(ASTDeRefExpr *deref) {
@@ -681,7 +726,8 @@ MoveAnalysis::joinStates(const std::vector<StateMap> &branches) {
 }
 
 void MoveAnalysis::assertLoopInvariant(const StateMap &preState,
-                                       const StateMap &bodyState, int line) {
+                                       const StateMap &bodyState, int line,
+                                       const char *loop) {
   auto lookup = [](const StateMap &m, ASTDeclNode *d) {
     auto it = m.find(d);
     return it != m.end() && it->second == OwnershipState::Owned;
@@ -689,20 +735,24 @@ void MoveAnalysis::assertLoopInvariant(const StateMap &preState,
   std::set<ASTDeclNode *> vars;
   for (const auto &[decl, _] : preState) vars.insert(decl);
   for (const auto &[decl, _] : bodyState) vars.insert(decl);
+  // Report a move out of the loop before an owner left at the end of an
+  // iteration: vars is ordered by address, so a single pass would pick
+  // between the two arbitrarily when a body does both.
   for (auto *decl : vars) {
-    bool before = lookup(preState, decl);
-    bool after = lookup(bodyState, decl);
-    if (before == after) {
-      continue;
+    if (lookup(preState, decl) && !lookup(bodyState, decl)) {
+      std::ostringstream oss;
+      oss << "move inside " << loop << "-loop body on line " << line;
+      RuleToggles::reject("loop-body-invariant", oss.str());
     }
-    std::ostringstream oss;
-    if (before) {
-      oss << "move inside while-loop body on line " << line;
-    } else {
+  }
+  for (auto *decl : vars) {
+    if (!lookup(preState, decl) && lookup(bodyState, decl)) {
+      std::ostringstream oss;
       oss << "variable '" << decl->getName()
-          << "' is still owned at the end of a while-loop iteration on line "
-          << line << "; move it on or free it within the iteration";
+          << "' is still owned at the end of a " << loop
+          << "-loop iteration on line " << line
+          << "; move it on or free it within the iteration";
+      RuleToggles::reject("loop-body-invariant", oss.str());
     }
-    RuleToggles::reject("loop-body-invariant", oss.str());
   }
 }

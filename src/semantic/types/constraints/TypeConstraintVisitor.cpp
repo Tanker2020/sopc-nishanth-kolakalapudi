@@ -5,6 +5,7 @@
 #include "ASTLengthExpr.h"
 #include "ASTPattern.h"
 #include "ASTRangeForStmt.h"
+#include "ASTSeqForStmt.h"
 #include "ASTSeqLitExpr.h"
 #include "ASTSliceExpr.h"
 #include "ASTSumCtorExpr.h"
@@ -496,4 +497,17 @@ void TypeConstraintVisitor::endVisit(ASTRangeForStmt *element) {
   if (element->getStep() != nullptr) {
     constraintHandler->handle(astToVar(element->getStep()), intType);
   }
+}
+
+/*! \brief Type constraints for a sequence for loop.
+ *
+ * Type rule for "for (X : E) S":
+ *   [[E]] = borrow&Seq(α)
+ * The binder X is typed after solving, from α (TypeInference).
+ */
+void TypeConstraintVisitor::endVisit(ASTSeqForStmt *element) {
+  constraintHandler->handle(
+      astToVar(element->getSequence()),
+      std::make_shared<TopBorrowRef>(
+          std::make_shared<TopSeq>(elementVar(element))));
 }

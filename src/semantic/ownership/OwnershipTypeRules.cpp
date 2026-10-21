@@ -1,11 +1,13 @@
 #include "OwnershipTypeRules.h"
 #include "RuleToggles.h"
+#include "SemanticError.h"
 #include "../SemanticLogging.h"
 
 #include "ASTAllocExpr.h"
 #include "ASTBinaryExpr.h"
 #include "ASTFunction.h"
 #include "ASTProgram.h"
+#include "ASTSeqLitExpr.h"
 #include "ASTSumTypeDecl.h"
 #include "ASTSumVariant.h"
 #include "ASTVisitor.h"
@@ -17,6 +19,7 @@
 #include "TopModeVar.h"
 #include "TopMu.h"
 #include "TopOwningRef.h"
+#include "TopSeq.h"
 #include "TopTypeVisitor.h"
 #include "TopVar.h"
 #include "TypeInference.h"
@@ -193,6 +196,39 @@ void OwnershipTypeRules::rejectUnsupportedRecursiveType(
         "recursive-type",
         "recursive types are not yet supported in ownership analysis: " +
             context);
+  }
+}
+
+void OwnershipTypeRules::checkEmptyLiterals(ASTProgram *p,
+                                            TypeInference *types) {
+  for (auto *f : p->getFunctions()) {
+    struct Visitor : public ASTVisitor {
+      std::vector<ASTSeqLitExpr *> empties;
+      void endVisit(ASTSeqLitExpr *element) override {
+        if (element->getElements().empty()) {
+          empties.push_back(element);
+        }
+      }
+    } visitor;
+    f->accept(&visitor);
+    auto fnType = types->getInferredType(f->getDecl());
+    for (auto *literal : visitor.empties) {
+      auto seq = std::dynamic_pointer_cast<TopSeq>(types->getInferredType(literal));
+      if (seq == nullptr) {
+        continue; // LCOV_EXCL_LINE -- defensive: `[]` always solves to Seq(T)
+      }
+      auto element = seq->getElementType();
+      if (dynamic_cast<TopVar *>(element.get()) == nullptr ||
+          instantiableBy(element.get(), fnType.get())) {
+        continue; // decided by its use, or by each call of f
+      }
+      std::ostringstream oss;
+      oss << "Type error on line " << literal->getLine()
+          << ": nothing determines the element type of '[]' in "
+          << f->getName()
+          << "; use it where its elements get a type, or return it";
+      throw SemanticError(oss.str());
+    }
   }
 }
 

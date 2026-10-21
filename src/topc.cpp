@@ -414,6 +414,10 @@ void printBorrowConstraints(ASTProgram *ast, std::ostream &os) {
       label = "borrow";
       text << event.originExpr << " -> approved; direct argument "
            << event.argumentIndex << " of " << event.callee;
+    } else if (event.kind == BorrowChecker::BorrowProvenanceEvent::Kind::Loop) {
+      label = "loop-borrow";
+      text << event.originExpr << " -> approved; for iterable at "
+           << ConstraintRenderer::formatSpan(event.useLine, event.useColumn);
     } else {
       label = "borrow-flow";
       text << "hop " << event.hop << " " << event.expression
@@ -633,7 +637,9 @@ int main(int argc, char *argv[]) {
         }
         ensureCallGraphResult();
         typeResults = TypeInference::run(ast.get(), callGraph.get(),
-                                         symTable.get());
+                                         symTable.get(),
+                                         OwnershipClassifier::isOwnType);
+        OwnershipTypeRules::checkEmptyLiterals(ast.get(), typeResults.get());
         OwnershipTypeRules::checkAllocPayloads(ast.get(), typeResults.get());
         OwnershipTypeRules::checkComparisons(ast.get(), symTable.get(),
                                              typeResults.get());

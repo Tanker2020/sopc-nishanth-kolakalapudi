@@ -3,13 +3,19 @@
 #include "TypeInference.h"
 #include "SymbolTable.h"
 #include "ASTExpr.h"
+#include "ASTSeqForStmt.h"
 #include "ASTVariableExpr.h"
+#include "ASTVisitor.h"
 #include "PolyTypeConstraintCollectVisitor.h"
+#include "ReferenceMode.h"
+#include "ReferenceType.h"
+#include "TopBorrowRef.h"
 #include "TopMu.h"
 #include "TopSumType.h"
 #include "Unifier.h"
 #include "TypeConstraint.h"
 #include "TypeConstraintCollectVisitor.h"
+#include "TypeConstraintVisitor.h"
 #include "../SemanticLogging.h"
 #include <memory>
 
@@ -122,12 +128,57 @@ std::deque<ASTFunction *> topoSortNonRecursive(CallGraph *cg) {
 }
 
 /*
+ * Decide the binder of each sequence for in f, once f's constraints are
+ * solved (D3-R16).  With T the solved element type and E the binder's type:
+ * if T is Own, or E is already a reference, E = borrow&T; otherwise E = T.
+ * This must happen in f's round, before a caller copies f's type.
+ */
+void decideLoopBinders(ASTFunction *f, SymbolTable *symbols,
+                       Unifier &unifier,
+                       const TypeInference::OwnPredicate &isOwn) {
+  struct Loops : public ASTVisitor {
+    std::vector<ASTSeqForStmt *> found;
+    bool visit(ASTSeqForStmt *element) override {
+      found.push_back(element);
+      return true;
+    }
+  } loops;
+  f->accept(&loops);
+
+  for (auto *loop : loops.found) {
+    auto *binder =
+        symbols->getLocal(loop->getBinder()->getName(), f->getDecl());
+    if (binder == nullptr) {
+      continue; // LCOV_EXCL_LINE -- the symbol table declares every binder
+    }
+    auto binderVar = std::make_shared<TopVar>(binder);
+    auto elementVar = TypeConstraintVisitor::elementVar(loop);
+
+    auto element = unifier.inferred(elementVar);
+    auto binderType =
+        std::dynamic_pointer_cast<ReferenceType>(unifier.inferred(binderVar));
+    bool alreadyReference =
+        binderType != nullptr &&
+        !(std::dynamic_pointer_cast<ReferenceMode>(binderType->getMode()) &&
+          std::dynamic_pointer_cast<ReferenceMode>(binderType->getMode())
+                  ->getMode() == ReferenceMode::Mode::Own);
+
+    if ((isOwn && isOwn(element.get())) || alreadyReference) {
+      unifier.unify(binderVar, std::make_shared<TopBorrowRef>(elementVar));
+    } else {
+      unifier.unify(binderVar, elementVar);
+    }
+  }
+}
+
+/*
  * The returned unifier accounts for all of the program that is NOT
  * handled within the elements of the unifier map, i.e., is not
  * subjected to polymorphic type inference.
  */
 std::shared_ptr<TypeInference> runPoly(ASTProgram *ast, SymbolTable *symbols,
-                                       CallGraph *cg) {
+                                       CallGraph *cg,
+                                       const TypeInference::OwnPredicate &isOwn) {
   SEMANTIC_LOG(2, "type-inference") << "stage=polymorphic start";
 
   /* A single unifier is used for the staged polymorphic inference
@@ -157,6 +208,7 @@ std::shared_ptr<TypeInference> runPoly(ASTProgram *ast, SymbolTable *symbols,
 
     unifier->add(polyVisitor.getCollectedConstraints());
     unifier->solve();
+    decideLoopBinders(f, symbols, *unifier, isOwn);
   }
 
   SEMANTIC_LOG(2, "type-inference") << "stage=residual-monomorphic start";
@@ -178,6 +230,12 @@ std::shared_ptr<TypeInference> runPoly(ASTProgram *ast, SymbolTable *symbols,
    * previously collected polymorphic constraints.
    */
   unifier->solve();
+  for (auto f : cg->getVertices()) {
+    if (std::find(nonRecursiveFuncs.begin(), nonRecursiveFuncs.end(), f) ==
+        nonRecursiveFuncs.end()) {
+      decideLoopBinders(f, symbols, *unifier, isOwn);
+    }
+  }
 
   return std::make_shared<TypeInference>(symbols, unifier);
 }
@@ -206,9 +264,10 @@ std::shared_ptr<TypeInference> runMono(ASTProgram *ast, SymbolTable *symbols) {
  */
 std::shared_ptr<TypeInference> TypeInference::run(ASTProgram *ast,
                                                   CallGraph *cg,
-                                                  SymbolTable *symbols) {
+                                                  SymbolTable *symbols,
+                                                  OwnPredicate isOwn) {
   SEMANTIC_LOG(1, "type-inference") << "start";
-  auto result = runPoly(ast, symbols, cg);
+  auto result = runPoly(ast, symbols, cg, isOwn);
   SEMANTIC_LOG(1, "type-inference")
       << "complete functions=" << symbols->getFunctions().size();
   return result;

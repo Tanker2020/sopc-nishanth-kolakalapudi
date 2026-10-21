@@ -7,7 +7,9 @@
 #include "ASTFunction.h"
 #include "ASTIfStmt.h"
 #include "ASTProgram.h"
+#include "ASTRangeForStmt.h"
 #include "ASTReturnStmt.h"
+#include "ASTSeqForStmt.h"
 #include "ASTWhileStmt.h"
 #include "InternalError.h"
 
@@ -197,6 +199,31 @@ private:
       return whileId;
     }
 
+    // Both for forms are loops shaped like while: a header block whose true
+    // edge enters the body (which returns to the header) and whose false edge
+    // leaves. A for has no condition expression; the header is the statement.
+    ASTStmt *forBody = nullptr;
+    if (auto *rangeFor = dynamic_cast<ASTRangeForStmt *>(stmt)) {
+      forBody = rangeFor->getBody();
+    } else if (auto *seqFor = dynamic_cast<ASTSeqForStmt *>(stmt)) {
+      forBody = seqFor->getBody();
+    }
+    if (forBody != nullptr) {
+      BlockId forId = allocateId();
+      BlockId bodyEntry = buildStmt(forBody, forId);
+
+      drafts.push_back({forId,
+                        "b" + std::to_string(forId - 1),
+                        {},
+                        CFGTerminatorKind::For,
+                        stmt,
+                        nullptr,
+                        {{bodyEntry, CFGEdgeKind::TrueBranch, ""},
+                         {continuation, CFGEdgeKind::FalseBranch, ""}}});
+
+      return forId;
+    }
+
     if (auto *caseStmt = dynamic_cast<ASTCaseStmt *>(stmt)) {
       auto arms = caseStmt->getArms();
       if (arms.empty()) {
@@ -245,6 +272,8 @@ private:
         ASTStmt *candidate = stmts[start - 1];
         if (dynamic_cast<ASTIfStmt *>(candidate) != nullptr ||
             dynamic_cast<ASTWhileStmt *>(candidate) != nullptr ||
+            dynamic_cast<ASTRangeForStmt *>(candidate) != nullptr ||
+            dynamic_cast<ASTSeqForStmt *>(candidate) != nullptr ||
             dynamic_cast<ASTCaseStmt *>(candidate) != nullptr ||
             dynamic_cast<ASTBlockStmt *>(candidate) != nullptr) {
           break;

@@ -570,14 +570,14 @@ for (e : &s)
 
 ## Weeding
 
-**D2-R32.** A sequence-for does not create a new permitted borrow position. A direct borrow such as `for (e : &s)` remains an AST borrow node and prints faithfully, but TOP's existing borrow-position check rejects it. A borrow used as an immediate call argument inside the iterated expression is permitted. Borrow-target shapes are checked independently by D2-R4, D2-R10, D2-R15, and D2-R20.
+**D2-R32.** A sequence-for does not create a new permitted borrow position. A direct borrow such as `for (e : &s)` remains an AST borrow node and prints faithfully, but TOP's existing borrow-position check rejects it. A borrow used as an immediate call argument inside the iterated expression is permitted. Borrow-target shapes are checked independently by D2-R4, D2-R10, D2-R15, and D2-R20. Deliverable 3 makes one exception: `&x` of a plain variable as the iterated expression is an approved borrow position (D3-R17), so `for (e : &s)` now passes; `for (e : &s[0])` is still rejected.
 
 **Tests** — `semantic/SOPWeedingTest.cpp` · ✗ `D2-R32 invalid borrows in a sequence-for are rejected`
 
 |     | Case                                          | Input                           | Result           |
 | --- | --------------------------------------------- | ------------------------------- | ---------------- |
 | ✓   | call argument in iterated expression accepted | `for (e : read(&s)) { x = e; }` | passes           |
-| ✗   | a direct borrow of a variable                 | `for (e : &s) { x = e; }`       | Borrow error     |
+| ✓   | a direct borrow of a variable since D3        | `for (e : &s) { x = e; }`       | passes (D3-R17)  |
 | ✗   | a direct borrow of an indexed variable         | `for (e : &s[0]) { x = e; }`    | Borrow error     |
 | ✗   | a borrowed length                             | `for (e : &#s) { x = e; }`      | Address-of error |
 | ✗   | a borrowed slice                              | `for (e : &s[1:]) { x = e; }`   | Address-of error |
@@ -866,12 +866,12 @@ The decision uses the child's node type, never its printed text.
 
 |     | Case                           | Input                                                | Result                                            |
 | --- | ------------------------------ | ---------------------------------------------------- | ------------------------------------------------- |
-| ✓   | psym completes on SOP programs | each program in `programs/` except `borrow-seq.top` | exits 0 and prints a symbol table                 |
+| ✓   | psym completes on SOP programs | each program in `programs/`                          | exits 0 and prints a symbol table                 |
 | ✗   | an assignment to an element    | `s[0] = x;`                                          | Assignment error, no table                        |
 | ✗   | an undeclared binder           | `for (e : s) { x = e; }` with no `var e`             | undeclared `e`, no table                          |
 | ✗   | a duplicate lambda parameter   | `f = (a, a) => a;`                                   | `a duplicated in lambda parameter list`, no table |
 | ✗   | a borrow in a range header     | `for (i : &s .. 3) { x = i; }`                       | Borrow error, no table                            |
-| ✗   | a borrow in a sequence header  | `for (e : &s) { x = e; }`                            | Borrow error, no table                            |
+| ✗   | a borrow in a sequence header  | `for (e : &s[0]) { x = e; }`                         | Borrow error, no table                            |
 
 ## No regression
 
@@ -893,7 +893,7 @@ The `.pppt` snapshots in `test/system` are not evidence for this requirement. Mo
 
 ## Programs
 
-**D2-R50.** `programs/` holds the SOP programs below. Each builds an AST and prints idempotently (D2-R46). All except `borrow-seq.top` pass weeding and complete `--psym` (D2-R48). The borrowed-iteration example preserves `for (e : &s)` for AST and printing coverage; TOP's existing borrow-position rule rejects it during weeding.
+**D2-R50.** `programs/` holds the SOP programs below. Each builds an AST and prints idempotently (D2-R46). All of them pass weeding and complete `--psym` (D2-R48). The borrowed-iteration example `for (e : &s)` was rejected during weeding in Deliverable 2; Deliverable 3 approves it (D3-R17).
 
 `borrow-seq.top`, `range-loop.top`, and `semantic-later.top` from Deliverable 1 gain a `var` for their loop binder, because D2-R24 and D2-R30 now reject an undeclared binder.
 
@@ -911,7 +911,7 @@ The `.pppt` snapshots in `test/system` are not evidence for this requirement. Mo
 
 |     | Case                               | Input                  | Result                                                          |
 | --- | ---------------------------------- | ---------------------- | --------------------------------------------------------------- |
-| ✓   | every program builds and prints    | each program above     | prints idempotently; all but `borrow-seq.top` complete `--psym` |
+| ✓   | every program builds and prints    | each program above     | prints idempotently and completes `--psym`                     |
 | ✗   | borrow-seq.top without var e       | its `for (e : &s)`     | undeclared `e`                                                  |
 | ✗   | range-loop.top without var i       | its `for (i : 1 .. 5)` | undeclared `i`                                                  |
 | ✗   | semantic-later.top without var e   | its `for (e : 1)`      | undeclared `e`                                                  |
@@ -971,7 +971,7 @@ One row per requirement: where its tests live, how many positive tests it has, a
 | D2-R29 | Sequence `for` · Printing                 | `frontend/SOPPrinterTest.cpp`  | 1       | 2       |
 | D2-R30 | Sequence `for` · Symbols                  | `semantic/SOPSymbolTest.cpp`   | 2       | 4       |
 | D2-R31 | Sequence `for` · Symbols                  | `semantic/SOPSymbolTest.cpp`   | 1       | 3       |
-| D2-R32 | Sequence `for` · Weeding                  | `semantic/SOPWeedingTest.cpp`  | 1       | 7       |
+| D2-R32 | Sequence `for` · Weeding                  | `semantic/SOPWeedingTest.cpp`  | 2       | 6       |
 | D2-R33 | Sequence `for` · Non-goals                | `semantic/SOPWeedingTest.cpp`  | 1       | 2       |
 | D2-R34 | Lambda · AST structure                    | `frontend/SOPASTTest.cpp`      | 2       | 2       |
 | D2-R35 | Lambda · Printing                         | `frontend/SOPPrinterTest.cpp`  | 1       | 2       |

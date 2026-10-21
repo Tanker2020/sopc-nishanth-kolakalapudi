@@ -5,6 +5,7 @@
 #include "CallGraph.h"
 #include "SymbolTable.h"
 #include "Unifier.h"
+#include <functional>
 #include <memory>
 
 class ASTExpr;
@@ -41,9 +42,13 @@ public:
    * \sa SemanticError
    * \param ast The program AST
    * \param cg The program call graph \param symbols The symbol table
+   * \param isOwn Whether a solved type is Own; decides a sequence for's
+   *        binder (the ownership classifier, which this library cannot call)
    */
+  using OwnPredicate = std::function<bool(const TopType *)>;
   [[nodiscard]] static std::shared_ptr<TypeInference>
-  run(ASTProgram *ast, CallGraph *cg, SymbolTable *symbols);
+  run(ASTProgram *ast, CallGraph *cg, SymbolTable *symbols,
+      OwnPredicate isOwn = nullptr);
 
   /*! \fn getInferredType
    *  \brief Returns the type expression inferred for the given ASTDeclNode.

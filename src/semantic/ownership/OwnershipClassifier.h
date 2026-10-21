@@ -70,6 +70,11 @@ public:
    */
   static OwnershipClass classifyType(const TopType *type);
 
+  /*! \brief classifyType(type) == Own, in the shape TypeInference::run takes. */
+  static bool isOwnType(const TopType *type) {
+    return classifyType(type) == OwnershipClass::Own;
+  }
+
 private:
   std::map<ASTDeclNode *, OwnershipClass> classes;
   TypeInference *types = nullptr;

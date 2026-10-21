@@ -24,10 +24,10 @@ The constraint rules each introduce at most one fresh variable, keyed to the syn
 
 Indexing reuses the index expression's own variable as the element type, which is why `get` prints as `(Seq(α<s[i]>), int) -> α<s[i]>`. Length cannot, because `[[#s]]` is already `int`, so its element variable is a separate alpha decorated with the same expression. Variable uses are typed through `SymbolTable::resolve(use)` instead of looking up the name in the function, so a lambda parameter that shadows a local gets its own variable (D3-R25).
 
-Two decisions cannot be made while constraints are generated, because they depend on solved types. Both run after each function's constraints are solved, in the same round:
+Two decisions cannot be made while constraints are generated, because they depend on solved types:
 
-- **Undetermined element types (D3-R2).** For each `[]`, if its element type is still a variable and that variable does not occur in the enclosing function's type, nothing will ever decide it, and the literal is rejected. This reuses `OwnershipTypeRules::instantiableBy`, which already answers "can a call instantiate this variable?".
-- **The loop binder (D3-R16).** For each sequence `for`, let `T` be the solved element type and `E` the binder's type. If `T` is Own, or `E` is already a borrow, unify `E` with `borrow&T`; otherwise unify `E` with `T`. The second clause lets a body that only passes the binder on (`readElem(e)`) fix `T` from the binder, and the third lets a body that adds the binder (`acc + e`) fix `T` from it, as in the generic `total`.
+- **Undetermined element types (D3-R2).** For each `[]`, if its element type is still a variable and that variable does not occur in the enclosing function's type, nothing will ever decide it, and the literal is rejected. This reuses `OwnershipTypeRules::instantiableBy`, which already answers "can a call instantiate this variable?". It runs once, right after inference: a call instantiates a copy of the callee's type, so later rounds never decide a callee's own variables, and checking at the end gives the same answer as checking after each round.
+- **The loop binder (D3-R16).** This one does need the round. For each sequence `for`, after the enclosing function's constraints are solved and before its callers are processed, let `T` be the solved element type and `E` the binder's type. If `T` is Own, or `E` is already a borrow, unify `E` with `borrow&T`; otherwise unify `E` with `T`. The second clause lets a body that only passes the binder on (`readElem(e)`) fix `T` from the binder, and the third lets a body that adds the binder (`acc + e`) fix `T` from it, as in the generic `total`.
 
 ## Where a sequence's class is decided
 

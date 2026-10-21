@@ -33,6 +33,8 @@ const std::vector<std::string> &known() {
       "use-after-move",         // use, borrow, or second move after a move
       "assign-over-live",       // assigning an owner that still owns
       "call-held-borrow",       // a call may not move an owner it borrows
+      "loop-held-borrow",       // a for body may not move the owner it walks
+      "loop-binder",            // a borrowed for binder may only be passed on
       "join-agreement",         // owned on every path or on none
       "loop-body-invariant",    // a loop body leaves ownership unchanged
       "loop-condition",         // a loop condition moves nothing

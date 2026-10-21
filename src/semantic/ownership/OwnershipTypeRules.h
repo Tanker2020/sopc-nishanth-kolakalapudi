@@ -30,6 +30,11 @@ class TypeInference;
  */
 class OwnershipTypeRules {
 public:
+  /*! \brief Reject a `[]` whose element type nothing decides: it is still a
+   *  type variable after solving, and the variable does not occur in the
+   *  enclosing function's type, so no call can instantiate it either. */
+  static void checkEmptyLiterals(ASTProgram *p, TypeInference *types);
+
   /*! \brief Reject an `alloc` whose payload is an owned value. */
   static void checkAllocPayloads(ASTProgram *p, TypeInference *types);
 

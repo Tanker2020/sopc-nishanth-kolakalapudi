@@ -23,7 +23,9 @@ std::shared_ptr<SemanticAnalysis> SemanticAnalysis::analyze(ASTProgram *ast) {
   // (e.g., destruction insertion).
   auto intraproceduralCFGs = IntraproceduralCFGs::build(ast);
   auto callGraph = CallGraph::build(ast, symTable.get());
-  auto typeResults = TypeInference::run(ast, callGraph.get(), symTable.get());
+  auto typeResults = TypeInference::run(ast, callGraph.get(), symTable.get(),
+                                         OwnershipClassifier::isOwnType);
+  OwnershipTypeRules::checkEmptyLiterals(ast, typeResults.get());
   OwnershipTypeRules::checkAllocPayloads(ast, typeResults.get());
   OwnershipTypeRules::checkComparisons(ast, symTable.get(), typeResults.get());
   auto ownershipClassifier = std::make_shared<OwnershipClassifier>(

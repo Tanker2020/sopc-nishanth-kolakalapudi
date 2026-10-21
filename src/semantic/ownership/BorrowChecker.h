@@ -57,7 +57,7 @@ public:
   };
 
   struct BorrowProvenanceEvent {
-    enum class Kind { Direct, Flow };
+    enum class Kind { Direct, Flow, Loop };
 
     Kind kind;
     int originLine;
@@ -104,6 +104,7 @@ private:
   static std::vector<BorrowProvenanceEvent> lastProvenance;
 
   bool visit(ASTFunAppExpr *element) override;
+  bool visit(ASTSeqForStmt *element) override;
   bool visit(ASTBinaryExpr *element) override;
   bool visit(ASTOutputStmt *element) override;
   bool visit(ASTErrorStmt *element) override;
