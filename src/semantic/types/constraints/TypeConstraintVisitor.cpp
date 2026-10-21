@@ -1,7 +1,12 @@
 #include "TypeConstraintVisitor.h"
 #include "ASTCaseStmt.h"
 #include "ASTCtorPattern.h"
+#include "ASTIndexExpr.h"
+#include "ASTLengthExpr.h"
 #include "ASTPattern.h"
+#include "ASTRangeForStmt.h"
+#include "ASTSeqLitExpr.h"
+#include "ASTSliceExpr.h"
 #include "ASTSumCtorExpr.h"
 #include "ASTSumTypeDecl.h"
 #include "ASTSumVariant.h"
@@ -14,6 +19,7 @@
 #include "TopModeVar.h"
 #include "TopOwningRef.h"
 #include "ReferenceType.h"
+#include "TopSeq.h"
 #include "TopSumType.h"
 #include "TopVar.h"
 
@@ -401,5 +407,93 @@ void TypeConstraintVisitor::constrainPattern(ASTPattern *pat,
                        innerParams[j]);
     }
 
+  }
+}
+
+std::shared_ptr<TopType> TypeConstraintVisitor::elementVar(ASTNode *n) {
+  return std::make_shared<TopAlpha>(n, "elem");
+}
+
+/*! \brief Type constraints for a sequence literal.
+ *
+ * Type rules for "[E1, ..., En]":
+ *   [[[E1, ..., En]]] = Seq([[E1]])
+ *   [[E1]] = ... = [[En]]
+ *
+ * Type rule for "[]":
+ *   [[[]]] = Seq(α)
+ */
+void TypeConstraintVisitor::endVisit(ASTSeqLitExpr *element) {
+  auto elements = element->getElements();
+  if (elements.empty()) {
+    constraintHandler->handle(astToVar(element),
+                              std::make_shared<TopSeq>(elementVar(element)));
+    return;
+  }
+  constraintHandler->handle(astToVar(element),
+                            std::make_shared<TopSeq>(astToVar(elements[0])));
+  for (std::size_t i = 1; i < elements.size(); ++i) {
+    constraintHandler->handle(astToVar(elements[i]), astToVar(elements[0]));
+  }
+}
+
+/*! \brief Type constraints for indexing.
+ *
+ * Type rules for "E1[E2]":
+ *   [[E1]] = Seq([[E1[E2]]])
+ *   [[E2]] = int
+ */
+void TypeConstraintVisitor::endVisit(ASTIndexExpr *element) {
+  constraintHandler->handle(astToVar(element->getBase()),
+                            std::make_shared<TopSeq>(astToVar(element)));
+  constraintHandler->handle(astToVar(element->getIndex()),
+                            std::make_shared<TopInt>());
+}
+
+/*! \brief Type constraints for slicing.
+ *
+ * Type rules for "E[A:B]" (either bound may be missing):
+ *   [[E]] = Seq(α)
+ *   [[E[A:B]]] = [[E]]
+ *   [[A]] = [[B]] = int
+ */
+void TypeConstraintVisitor::endVisit(ASTSliceExpr *element) {
+  constraintHandler->handle(astToVar(element->getBase()),
+                            std::make_shared<TopSeq>(elementVar(element)));
+  constraintHandler->handle(astToVar(element), astToVar(element->getBase()));
+  if (element->getStart() != nullptr) {
+    constraintHandler->handle(astToVar(element->getStart()),
+                              std::make_shared<TopInt>());
+  }
+  if (element->getEnd() != nullptr) {
+    constraintHandler->handle(astToVar(element->getEnd()),
+                              std::make_shared<TopInt>());
+  }
+}
+
+/*! \brief Type constraints for length.
+ *
+ * Type rules for "#E":
+ *   [[E]] = Seq(α)
+ *   [[#E]] = int
+ */
+void TypeConstraintVisitor::endVisit(ASTLengthExpr *element) {
+  constraintHandler->handle(astToVar(element->getOperand()),
+                            std::make_shared<TopSeq>(elementVar(element)));
+  constraintHandler->handle(astToVar(element), std::make_shared<TopInt>());
+}
+
+/*! \brief Type constraints for a range for loop.
+ *
+ * Type rules for "for (X : E1 .. E2 by E3) S" (the step may be missing):
+ *   [[X]] = [[E1]] = [[E2]] = [[E3]] = int
+ */
+void TypeConstraintVisitor::endVisit(ASTRangeForStmt *element) {
+  auto intType = std::make_shared<TopInt>();
+  constraintHandler->handle(astToVar(element->getBinder()), intType);
+  constraintHandler->handle(astToVar(element->getLow()), intType);
+  constraintHandler->handle(astToVar(element->getHigh()), intType);
+  if (element->getStep() != nullptr) {
+    constraintHandler->handle(astToVar(element->getStep()), intType);
   }
 }

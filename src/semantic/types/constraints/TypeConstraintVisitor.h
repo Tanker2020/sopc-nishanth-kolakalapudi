@@ -58,6 +58,13 @@ public:
   void endVisit(ASTSumCtorExpr *element) override;
   void endVisit(ASTCaseStmt *element) override;
 
+  // SOP extensions
+  void endVisit(ASTSeqLitExpr *element) override;
+  void endVisit(ASTIndexExpr *element) override;
+  void endVisit(ASTSliceExpr *element) override;
+  void endVisit(ASTLengthExpr *element) override;
+  void endVisit(ASTRangeForStmt *element) override;
+
 protected:
   std::shared_ptr<ConstraintHandler> constraintHandler;
   SymbolTable *symbolTable;
@@ -70,6 +77,13 @@ protected:
    */
   void constrainPattern(ASTPattern *pat, std::shared_ptr<TopType> slotType,
                          ASTNode *anchor);
+
+  /*! \brief A second type variable for \p n: its element type.
+   *
+   * astToVar(n) is n's own type, so a rule that needs another unknown for the
+   * same node (the element type of `[]`, `#e`, or `e[a:b]`) uses this one.
+   */
+  std::shared_ptr<TopType> elementVar(ASTNode *n);
 
 private:
   std::stack<ASTDeclNode *> scope;
