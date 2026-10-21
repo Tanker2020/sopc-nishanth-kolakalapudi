@@ -9,6 +9,7 @@ target_sources(
     ${CMAKE_CURRENT_SOURCE_DIR}/concrete/TopIntTest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/concrete/TopMuTest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/concrete/TopOwningRefTest.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/concrete/TopSeqTest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/concrete/TopVarTest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/concrete/TopVarSetTest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/concrete/TopTypeTermTest.cpp

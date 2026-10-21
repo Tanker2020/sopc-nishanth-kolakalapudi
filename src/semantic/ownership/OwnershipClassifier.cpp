@@ -12,6 +12,7 @@
 #include "TopModeVar.h"
 #include "TopMu.h"
 #include "TopOwningRef.h"
+#include "TopSeq.h"
 #include "TopSumType.h"
 #include "TopVar.h"
 
@@ -115,6 +116,12 @@ OwnershipClass OwnershipClassifier::classifyType(const TopType *type) {
   // TopSumType → Own: a constructor value is always heap-boxed (calloc), so the
   // box is an owned resource that must be freed, regardless of payload class.
   if (dynamic_cast<const TopSumType *>(type) != nullptr) {
+    return OwnershipClass::Own;
+  }
+
+  // TopSeq → Own: a sequence is a heap allocation its owner must release,
+  // whatever its elements are, so `[1, 2]` is Own too (D3-R3).
+  if (dynamic_cast<const TopSeq *>(type) != nullptr) {
     return OwnershipClass::Own;
   }
 
