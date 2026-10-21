@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Keep REQUIREMENTS2.md and the SOP front-end tests in agreement.
+"""Keep a requirements document and its tests in agreement.
 
-usage: check_traceability.py REQUIREMENTS2.md TEST_ROOT
+usage: check_traceability.py REQUIREMENTS.md TEST_ROOT [DELIVERABLE PREFIX]
+
+DELIVERABLE and PREFIX default to D2 and "SOP Front End: " (REQUIREMENTS2.md);
+REQUIREMENTS3.md is checked with D3 and "SOP Semantics: ". Requirement ids are
+DELIVERABLE-Rn, e.g. D2-R1.
 
 Each requirement in REQUIREMENTS2.md ends with a Tests line naming its test
 file and its one negative test, then a table of rows "| ✓ | case | ..." (a
@@ -24,6 +28,7 @@ import re
 import sys
 
 PREFIX = "SOP Front End: "
+RID = "D2-R"
 STRING = r'"(?:[^"\\]|\\.)*"'
 TEST_CASE = re.compile(
     r"TEST_CASE\(\s*((?:" + STRING + r"\s*)+),\s*((?:" + STRING + r"\s*)+)\)")
@@ -39,7 +44,7 @@ def requirements(text):
     body, _, rest = text.partition("# Traceability matrix")
     matrix = rest.partition("# Considered and rejected")[0]
     evidence = {}
-    parts = re.split(r"\*\*(D2-R\d+)\.\*\*", body)[1:]
+    parts = re.split(r"\*\*(" + RID + r"\d+)\.\*\*", body)[1:]
     for rid, chunk in zip(parts[::2], parts[1::2]):
         chunk = re.split(r"\n#+ ", chunk)[0]
         line = re.search(r"^\*\*Tests\*\* — `([^`]+)` · ✗ `" + rid +
@@ -61,7 +66,7 @@ def requirements(text):
         }
     rows = {}
     for rid, where, npos, nneg in re.findall(
-            r"^\| (D2-R\d+)\s*\|[^|]*\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|",
+            r"^\| (" + RID + r"\d+)\s*\|[^|]*\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|",
             matrix, re.M):
         rows[rid] = {"file": where, "pos": int(npos), "neg": int(nneg)}
     return evidence, rows
@@ -75,19 +80,19 @@ def tests(root):
         matches = list(TEST_CASE.finditer(text))
         for i, match in enumerate(matches):
             name, tags = literal(match.group(1)), literal(match.group(2))
-            if not (name.startswith(PREFIX) or "[D2-R" in tags):
+            if not (name.startswith(PREFIX) or "[" + RID in tags):
                 continue
             where = path.relative_to(root).as_posix()
             end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
             sections = [literal(s.group(1))
                         for s in SECTION.finditer(text, match.end(), end)]
-            ids = re.findall(r"\[(D2-R\d+)\]", tags)
+            ids = re.findall(r"\[(" + RID + r"\d+)\]", tags)
             polarity = [p for p in ("pos", "neg") if "[" + p + "]" in tags]
             short = name[len(PREFIX):]
             if not name.startswith(PREFIX):
                 errors.append(f"{where}: '{name}' is tagged but not named '{PREFIX}...'")
             if len(ids) != 1:
-                errors.append(f"{where}: '{name}' needs exactly one [D2-Rn] tag")
+                errors.append(f"{where}: '{name}' needs exactly one [" + RID + "n] tag")
             if len(polarity) != 1:
                 errors.append(f"{where}: '{name}' needs exactly one of [pos]/[neg]")
             if ids and not short.startswith(ids[0] + " "):
@@ -102,7 +107,7 @@ def main(requirements_path, test_root):
     evidence, rows = requirements(pathlib.Path(requirements_path).read_text())
     found, errors = tests(test_root)
     if not evidence:
-        errors.append("no D2-Rn requirements found in " + requirements_path)
+        errors.append("no " + RID + "n requirements found in " + requirements_path)
 
     named = set()
     for rid, req in evidence.items():
@@ -170,6 +175,9 @@ def main(requirements_path, test_root):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 5):
         sys.exit(__doc__)
+    if len(sys.argv) == 5:
+        RID = sys.argv[3] + "-R"
+        PREFIX = sys.argv[4]
     sys.exit(main(sys.argv[1], sys.argv[2]))

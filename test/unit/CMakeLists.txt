@@ -40,4 +40,10 @@ if(Python3_Interpreter_FOUND)
                    ${CMAKE_CURRENT_SOURCE_DIR}/check_traceability.py
                    ${CMAKE_SOURCE_DIR}/REQUIREMENTS2.md
                    ${CMAKE_CURRENT_SOURCE_DIR})
+  # REQUIREMENTS3.md: the same contract for the SOP semantics tests.
+  add_test(NAME sop3_traceability
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/check_traceability.py
+                   ${CMAKE_SOURCE_DIR}/REQUIREMENTS3.md
+                   ${CMAKE_CURRENT_SOURCE_DIR} D3 "SOP Semantics: ")
 endif()
