@@ -18,10 +18,12 @@
 #include "ASTFunction.h"
 #include "ASTFunAppExpr.h"
 #include "ASTIfStmt.h"
+#include "ASTIndexExpr.h"
 #include "ASTOutputStmt.h"
 #include "ASTProgram.h"
 #include "ASTRangeForStmt.h"
 #include "ASTReturnStmt.h"
+#include "ASTSeqLitExpr.h"
 #include "ASTSeqForStmt.h"
 #include "ASTVariableExpr.h"
 #include "ASTWhileStmt.h"
@@ -512,16 +514,22 @@ void MoveAnalysis::evalExpr(ASTNode *node, StateMap &state) {
 
   // A constructor payload takes ownership of an Own variable: the box owns it
   // from here on, so the variable is moved exactly as if it were passed to a
-  // consuming call.
-  if (auto *ctor = dynamic_cast<ASTSumCtorExpr *>(node)) {
-    for (auto *payload : ctor->getArgs()) {
+  // consuming call. A sequence literal's elements are moved the same way: the
+  // sequence owns them from here on (D3-R5).
+  auto *ctor = dynamic_cast<ASTSumCtorExpr *>(node);
+  auto *literal = dynamic_cast<ASTSeqLitExpr *>(node);
+  if (ctor != nullptr || literal != nullptr) {
+    bool isLiteral = literal != nullptr;
+    auto ownedSlots = isLiteral ? literal->getElements() : ctor->getArgs();
+    for (auto *payload : ownedSlots) {
       auto *payloadVar = dynamic_cast<ASTVariableExpr *>(payload);
       ASTDeclNode *decl =
           payloadVar ? resolveVar(payloadVar->getName()) : nullptr;
       if (decl != nullptr && classifier->classify(decl) == OwnershipClass::Own) {
         consumeVar(payloadVar, decl, state,
-                   "ownership moved into constructor payload",
-                   "constructor-payload");
+                   isLiteral ? "ownership moved into sequence literal"
+                             : "ownership moved into constructor payload",
+                   isLiteral ? "sequence-element" : "constructor-payload");
       } else {
         evalExpr(payload, state);
       }
@@ -644,7 +652,12 @@ void MoveAnalysis::collectBorrowedOwners(ASTNode *node,
     return;
   }
   if (auto *borrow = dynamic_cast<ASTBorrowExpr *>(node)) {
-    if (auto *var = dynamic_cast<ASTVariableExpr *>(borrow->getVar())) {
+    // `&s[i]` (or `&s[i][j]`) borrows the whole sequence s (D3-R8).
+    ASTExpr *borrowed = borrow->getVar();
+    while (auto *index = dynamic_cast<ASTIndexExpr *>(borrowed)) {
+      borrowed = index->getBase();
+    }
+    if (auto *var = dynamic_cast<ASTVariableExpr *>(borrowed)) {
       if (auto *decl = resolveVar(var->getName())) {
         owners.insert(decl);
       }

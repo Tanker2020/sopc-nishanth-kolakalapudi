@@ -88,6 +88,12 @@ TEST_CASE("SOP Semantics: D3-R5 a sequence that leaves its function is not "
                         program("mk2() { var s; s = [1]; return s; }\n", ""));
     REQUIRE_THAT(summary, ContainsSubstring("mk2 : 0 destroys"));
   }
+  SECTION("an owner moved into a literal") {
+    auto source = program("p = alloc 1; t = [p];");
+    REQUIRE_THAT(view("--pownership", source),
+                 ContainsSubstring("main : 1 destroy"));
+    rejected(program("p = alloc 1; t = [p]; x = *p;"), USE_AFTER_MOVE);
+  }
 }
 
 // ===========================================================================

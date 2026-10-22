@@ -29,6 +29,7 @@
 #include "TopMu.h"
 #include "TopType.h"
 #include "TopTypeVisitor.h"
+#include "TopSeq.h"
 #include "TopVar.h"
 #include "TypeInference.h"
 #include "TypeVars.h"
@@ -676,7 +677,8 @@ void FunctionEffectSummaries::resolveRequirements(
   // type; where that type is itself still generic, the requirement moves to
   // the enclosing function's formal and the loop runs again.
   enum class Verdict { Satisfied, Violated, Undetermined };
-  auto judgeOne = [&](CopyRequirement req, const TopType *actualType) {
+  auto judgeOne = [&](CopyRequirement req, const TopType *actualType,
+                      unsigned reasons) {
     const TopType *subject = actualType;
     if (req == CopyRequirement::Referent) {
       auto *ref = dynamic_cast<const ReferenceType *>(actualType);
@@ -687,6 +689,13 @@ void FunctionEffectSummaries::resolveRequirements(
       }
       subject = ref->getReferencedType().get();
     }
+    // `(*p)[i]` taken: what must be Copy is an element of the sequence, not
+    // the sequence (which is always Own).
+    if (reasons & ReadsElementThroughBorrow) {
+      if (auto *seq = dynamic_cast<const TopSeq *>(subject)) {
+        subject = seq->getElementType().get();
+      }
+    }
     if (OwnershipClassifier::classifyType(subject) == OwnershipClass::Own) {
       return Verdict::Violated;
     }
@@ -695,12 +704,13 @@ void FunctionEffectSummaries::resolveRequirements(
     }
     return Verdict::Satisfied;
   };
-  auto judge = [&](CopyRequirement req, const TopType *actualType) {
+  auto judge = [&](CopyRequirement req, const TopType *actualType,
+                   unsigned reasons) {
     if (req != CopyRequirement::Both) {
-      return judgeOne(req, actualType);
+      return judgeOne(req, actualType, reasons);
     }
-    auto a = judgeOne(CopyRequirement::Referent, actualType);
-    auto b = judgeOne(CopyRequirement::Self, actualType);
+    auto a = judgeOne(CopyRequirement::Referent, actualType, reasons);
+    auto b = judgeOne(CopyRequirement::Self, actualType, reasons);
     if (a == Verdict::Violated || b == Verdict::Violated) return Verdict::Violated;
     if (a == Verdict::Undetermined || b == Verdict::Undetermined) {
       return Verdict::Undetermined;
@@ -735,7 +745,8 @@ void FunctionEffectSummaries::resolveRequirements(
             continue;
           }
           auto actualType = types->getInferredType(actuals[i], scope);
-          Verdict verdict = judge(req, actualType.get());
+          Verdict verdict =
+              judge(req, actualType.get(), s->formalRequirementReasons[i]);
           SEMANTIC_LOG(2, "function-effects")
               << "call line=" << call->getLine() << " callee="
               << s->functionName << " formal=" << i << " requires="
@@ -752,7 +763,7 @@ void FunctionEffectSummaries::resolveRequirements(
             // Report the reason that applies to how this actual violates the
             // requirement: an owned value itself (Self) or behind a borrow.
             bool selfViolated =
-                judgeOne(CopyRequirement::Self, actualType.get()) ==
+                judgeOne(CopyRequirement::Self, actualType.get(), reasons) ==
                 Verdict::Violated;
             std::ostringstream oss;
             oss << "call " << *call << " on line " << call->getLine();

@@ -13,18 +13,23 @@
 #include "ASTFunAppExpr.h"
 #include "ASTFunction.h"
 #include "ASTIfStmt.h"
+#include "ASTIndexExpr.h"
+#include "ASTLengthExpr.h"
 #include "ASTOutputStmt.h"
 #include "ASTProgram.h"
 #include "ASTRangeForStmt.h"
 #include "ASTReturnStmt.h"
 #include "ASTSeqForStmt.h"
+#include "ASTSliceExpr.h"
 #include "ASTSumCtorExpr.h"
 #include "ASTVariableExpr.h"
 #include "ASTWhileStmt.h"
 #include "OwnershipClassifier.h"
 #include "ReferenceMode.h"
 #include "ReferenceType.h"
+#include "OwnershipTypeRules.h"
 #include "SymbolTable.h"
+#include "TopSeq.h"
 #include "TopVar.h"
 #include "TypeInference.h"
 
@@ -206,8 +211,9 @@ private:
   // call actual, where a borrow-derived value may flow. Reborrow, Deref, and
   // Scrutinee: under `&`, under `*`, and as a `case *` scrutinee, where an
   // alias is only looked at. Iterable: what a sequence for walks, which may
-  // be `&s` (D3-R17).
-  enum class Ctx { Taken, Argument, Reborrow, Deref, Scrutinee, Iterable };
+  // be `&s` (D3-R17). Base: the sequence an index, slice, or length reads
+  // from, which is looked at, not taken (`(*p)[i]`, `#*p`).
+  enum class Ctx { Taken, Argument, Reborrow, Deref, Scrutinee, Iterable, Base };
 
   struct BorrowOrigin {
     bool derived = false;
@@ -372,6 +378,23 @@ private:
       for (auto *actual : call->getActuals()) {
         checkExpr(actual, Ctx::Argument);
       }
+    } else if (auto *index = dynamic_cast<ASTIndexExpr *>(expr)) {
+      checkExpr(index->getBase(), Ctx::Base);
+      checkExpr(index->getIndex(), Ctx::Taken);
+      if (ctx == Ctx::Taken || ctx == Ctx::Argument) {
+        checkElementTaken(index); // under & it is only borrowed
+      }
+    } else if (auto *slice = dynamic_cast<ASTSliceExpr *>(expr)) {
+      checkExpr(slice->getBase(), Ctx::Base);
+      if (slice->getStart() != nullptr) {
+        checkExpr(slice->getStart(), Ctx::Taken);
+      }
+      if (slice->getEnd() != nullptr) {
+        checkExpr(slice->getEnd(), Ctx::Taken);
+      }
+      checkSliceCopies(slice); // a slice copies, wherever it appears
+    } else if (auto *length = dynamic_cast<ASTLengthExpr *>(expr)) {
+      checkExpr(length->getOperand(), Ctx::Base);
     } else if (auto *ctor = dynamic_cast<ASTSumCtorExpr *>(expr)) {
       // A payload lives in a heap box that outlives the call.
       for (auto *payload : ctor->getArgs()) {
@@ -492,7 +515,66 @@ private:
                         oss.str());
   }
 
-  void require(ASTExpr *operand, ASTDeRefExpr *deref, const char *what) {
+  /* `s[i]` taken by value (D3-R7, D3-R20). A Copy element is copied out. An
+   * owned element would get a second owner: rejected, worded by whether it
+   * was reached through a borrow. A generic element is judged at each call:
+   * through `*p`, on p's actual (like `*p` itself); by value, the call that
+   * passed the sequence in already decided it (D3-R22). */
+  void checkElementTaken(ASTIndexExpr *index) {
+    auto element = types->getInferredType(index);
+    auto *deref = dynamic_cast<ASTDeRefExpr *>(index->getBase());
+    if (OwnershipTypeRules::classDependsOnInstantiation(element.get())) {
+      if (deref != nullptr) {
+        require(deref->getPtr(), index, "element");
+      }
+      return;
+    }
+    if (OwnershipClassifier::classifyType(element.get()) !=
+        OwnershipClass::Own) {
+      return;
+    }
+    std::ostringstream oss;
+    oss << "Ownership error on line " << index->getLine() << ": '"
+        << repr(index) << "' ";
+    if (deref != nullptr) {
+      oss << "moves an owned value out of the borrow; reborrow it with &"
+          << repr(index) << " instead.";
+    } else {
+      oss << "is an owned element, and an owned element may not be taken by "
+             "value; borrow it with &"
+          << repr(index) << " instead.";
+    }
+    RuleToggles::reject("owned-element", oss.str());
+  }
+
+  /* `s[a:b]` copies the selected elements into a new sequence (D3-R10):
+   * defined only when they are Copy. */
+  void checkSliceCopies(ASTSliceExpr *slice) {
+    auto seq = std::dynamic_pointer_cast<TopSeq>(types->getInferredType(slice));
+    if (seq == nullptr) {
+      return; // LCOV_EXCL_LINE -- defensive: a slice always solves to Seq(T)
+    }
+    auto element = seq->getElementType();
+    if (OwnershipTypeRules::classDependsOnInstantiation(element.get())) {
+      if (auto *deref = dynamic_cast<ASTDeRefExpr *>(slice->getBase())) {
+        require(deref->getPtr(), slice, "element");
+      }
+      return;
+    }
+    if (OwnershipClassifier::classifyType(element.get()) !=
+        OwnershipClass::Own) {
+      return;
+    }
+    std::ostringstream oss;
+    oss << "Ownership error on line " << slice->getLine() << ": '"
+        << repr(slice) << "' has owned elements, and a copying slice would "
+           "duplicate owned elements; index or borrow them instead.";
+    RuleToggles::reject("copying-slice", oss.str());
+  }
+
+  /* Record that the body needs the value behind formal \p operand to be Copy
+   * (or, for "element", the elements of the sequence behind it). */
+  void require(ASTExpr *operand, ASTExpr *at, const char *what) {
     auto *var = dynamic_cast<ASTVariableExpr *>(operand);
     auto *decl = var != nullptr
                      ? sym->getLocal(var->getName(), current->getDecl())
@@ -502,21 +584,26 @@ private:
       if (formals[i] == decl) {
         auto &requirement = requirements[current->getDecl()][i];
         requirement.kind = FunctionEffectSummaries::CopyRequirement::Referent;
-        requirement.reasons |=
-            std::string(what) == "overwrite"
-                ? FunctionEffectSummaries::OverwritesThroughBorrow
-                : FunctionEffectSummaries::MovesOutOfBorrow;
+        if (std::string(what) == "overwrite") {
+          requirement.reasons |= FunctionEffectSummaries::OverwritesThroughBorrow;
+        } else if (std::string(what) == "element") {
+          requirement.reasons |=
+              FunctionEffectSummaries::MovesOutOfBorrow |
+              FunctionEffectSummaries::ReadsElementThroughBorrow;
+        } else {
+          requirement.reasons |= FunctionEffectSummaries::MovesOutOfBorrow;
+        }
         SEMANTIC_LOG(2, "alias-check")
             << "function=" << current->getName() << " formal=" << i
             << " requires=referent-copy reason=" << what
-            << " line=" << deref->getLine();
+            << " line=" << at->getLine();
         return;
       }
     }
     // Not a formal: nobody can decide this later, so decide now.
     std::ostringstream oss;
-    oss << "Ownership error on line " << deref->getLine()
-        << ": cannot tell whether '" << repr(deref)
+    oss << "Ownership error on line " << at->getLine()
+        << ": cannot tell whether '" << repr(at)
         << "' is an owned value; dereference a formal parameter directly so "
            "the decision can be made where the function is called.";
     RuleToggles::reject("alias-undecidable", oss.str());

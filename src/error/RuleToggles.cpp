@@ -35,6 +35,8 @@ const std::vector<std::string> &known() {
       "call-held-borrow",       // a call may not move an owner it borrows
       "loop-held-borrow",       // a for body may not move the owner it walks
       "loop-binder",            // a borrowed for binder may only be passed on
+      "owned-element",          // an owned element is borrowed, not taken
+      "copying-slice",          // a slice is defined over Copy elements only
       "join-agreement",         // owned on every path or on none
       "loop-body-invariant",    // a loop body leaves ownership unchanged
       "loop-condition",         // a loop condition moves nothing

@@ -45,6 +45,7 @@ public:
     UsedAfterPassedOn = 1u << 3, ///< formal used again after passing it on
     NotDisposed = 1u << 4,       ///< formal neither returned nor passed on on every path
     Compared = 1u << 5,          ///< formal is an operand of == or != (address equality at an owned instance)
+    ReadsElementThroughBorrow = 1u << 6, ///< `(*p)[i]` or `(*p)[a:b]` taken: the requirement is on the elements
   };
 
   /*! \brief A requirement together with the reasons it was recorded. */

@@ -151,7 +151,7 @@ These define terms used below. They are not requirements.
 
 ## Destruction
 
-**D3-R5.** A named sequence still Owned where its function returns receives exactly one destroy there. That destroy releases the sequence and, by its type, every owned element in it, so a sequence of owners adds no destroys for its elements. A sequence that was moved or returned receives none in that function.
+**D3-R5.** A named sequence still Owned where its function returns receives exactly one destroy there. That destroy releases the sequence and, by its type, every owned element in it, so a sequence of owners adds no destroys for its elements. A sequence that was moved or returned receives none in that function. An owner placed in a literal is moved into the sequence, as into a constructor payload, so only the sequence is destroyed: one owner, one destroy.
 
 **Tests** — `semantic/D3OwnershipTest.cpp` · ✗ `D3-R5 a sequence that leaves its function is not destroyed there`
 
@@ -161,6 +161,7 @@ These define terms used below. They are not requirements.
 | ✓   |                                            | `s = [alloc 1, alloc 2];`             | `main : 1 destroy`                      |
 | ✗   | moved into a callee                        | `s = [1, 2, 3]; n = size(s);`         | `main : 0 destroys`, `size : 1 destroy` |
 | ✗   | returned                                   | `mk2() { var s; s = [1]; return s; }` | `mk2 : 0 destroys`                      |
+| ✗   | an owner moved into a literal              | `p = alloc 1; t = [p];`               | `main : 1 destroy` (only `t`)           |
 
 
 ---
@@ -647,7 +648,7 @@ One row per requirement: where its tests live, how many positive tests it has, a
 | D3-R2  | Sequence literal · Types                        | `semantic/D3TypesTest.cpp`     | 2       | 2       |
 | D3-R3  | Sequence literal · Ownership                    | `semantic/D3OwnershipTest.cpp` | 1       | 2       |
 | D3-R4  | Sequence literal · Ownership                    | `semantic/D3OwnershipTest.cpp` | 1       | 3       |
-| D3-R5  | Sequence literal · Destruction                  | `semantic/D3OwnershipTest.cpp` | 1       | 2       |
+| D3-R5  | Sequence literal · Destruction                  | `semantic/D3OwnershipTest.cpp` | 1       | 3       |
 | D3-R6  | Index · Types                                   | `semantic/D3TypesTest.cpp`     | 2       | 2       |
 | D3-R7  | Index · Ownership                               | `semantic/D3OwnershipTest.cpp` | 2       | 3       |
 | D3-R8  | Index · Borrows                                 | `semantic/D3BorrowTest.cpp`    | 1       | 2       |
