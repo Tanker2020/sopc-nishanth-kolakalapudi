@@ -238,6 +238,12 @@ TEST_CASE("SOP Semantics: D3-R16 binder over owned elements is a borrow",
                ContainsSubstring("e : borrow&own&int"));
 }
 
+TEST_CASE("SOP Semantics: D3-R16 a generic binder kept at a Copy instance",
+          "[SOP Semantics][D3-R16][pos]") {
+  accepted(program("pick(p) { var e, t; for (e : p) { t = e; } return t; }\n",
+                   "s = [1, 2]; x = pick(&s);"));
+}
+
 TEST_CASE("SOP Semantics: D3-R16 a binder used as the wrong kind is rejected",
           "[SOP Semantics][D3-R16][neg]") {
   SECTION("an owned-element binder used as an int") {
@@ -248,5 +254,13 @@ TEST_CASE("SOP Semantics: D3-R16 a binder used as the wrong kind is rejected",
     rejected(program(READ_ELEM,
                      "s = [1]; for (e : &s) { acc = acc + readElem(e); }"),
              TYPE_MISMATCH);
+  }
+  SECTION("a generic binder kept at an owned instance") {
+    rejected(program("pick(p) { var e, t; for (e : p) { t = e; } return t; }\n",
+                       "s = [alloc 1]; r = pick(&s);"),
+               OUT_OF_THE_BORROW);
+  }
+  SECTION("a Copy-element binder dereferenced") {
+    rejected(program("s = [1]; n = 0; for (e : &s) { n = n + *e; }"), TYPE_MISMATCH);
   }
 }

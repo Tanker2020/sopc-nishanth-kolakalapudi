@@ -640,6 +640,7 @@ int main(int argc, char *argv[]) {
                                          symTable.get(),
                                          OwnershipClassifier::isOwnType);
         OwnershipTypeRules::checkEmptyLiterals(ast.get(), typeResults.get());
+        OwnershipTypeRules::checkCaptures(symTable.get(), typeResults.get());
         OwnershipTypeRules::checkAllocPayloads(ast.get(), typeResults.get());
         OwnershipTypeRules::checkComparisons(ast.get(), symTable.get(),
                                              typeResults.get());

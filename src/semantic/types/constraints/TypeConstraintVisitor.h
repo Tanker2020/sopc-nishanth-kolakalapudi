@@ -65,6 +65,7 @@ public:
   void endVisit(ASTLengthExpr *element) override;
   void endVisit(ASTRangeForStmt *element) override;
   void endVisit(ASTSeqForStmt *element) override;
+  void endVisit(ASTLambdaExpr *element) override;
 
   /*! \brief A second type variable for \p n: its element type.
    *

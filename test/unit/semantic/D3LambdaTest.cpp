@@ -84,6 +84,13 @@ TEST_CASE("SOP Semantics: D3-R25 a parameter shadows a local of another type",
   REQUIRE_THAT(types, ContainsSubstring("x : int"));
 }
 
+TEST_CASE("SOP Semantics: D3-R25 a lambda parameter shadows a formal",
+          "[SOP Semantics][D3-R25][pos]") {
+  accepted(program(PASS + "keep2(p) { var g, n; g = (p) => pass(p); n = g(1); "
+                          "return p; }\n",
+                   "p = alloc 1; r = keep2(p); x = *r;"));
+}
+
 TEST_CASE("SOP Semantics: D3-R25 a lambda body that uses the outer name is "
           "typed by it",
           "[SOP Semantics][D3-R25][neg]") {
@@ -153,6 +160,20 @@ TEST_CASE("SOP Semantics: D3-R27 a sequence used after a lambda took it is "
     rejected(program("g = (q) => #q; s = [1, 2]; n = g(s); n = g(s);"),
              USE_AFTER_MOVE);
   }
+  SECTION("an owned parameter used twice") {
+    rejected(program("g = (q) => [q, q]; p = alloc 1; s = g(p);"),
+               "moved more than once");
+  }
+  SECTION("its borrowed argument kept") {
+    rejected(program("deref(p) { return *p; }\n",
+                       "p = alloc 1; g = (x) => x; r = g(&p); n = deref(p);"),
+               "escapes into assignment");
+  }
+  SECTION("a shadowing parameter does not dispose of a formal") {
+    rejected(program(PASS + "ignore(p) { return (p) => pass(p); }\n",
+                       "p = alloc 1; g = ignore(p);"),
+               "neither returns it nor passes it on");
+  }
 }
 
 // ===========================================================================
@@ -163,6 +184,11 @@ TEST_CASE("SOP Semantics: D3-R28 a lambda captures a Copy local",
           "[SOP Semantics][D3-R28][pos]") {
   accepted(program("t = 1; g = (x) => x + t; n = g(1);"));
   accepted(program("s = [1, 2]; n = #s; g = (x) => x + n; m = g(1);"));
+}
+
+TEST_CASE("SOP Semantics: D3-R28 a generic capture of a Copy value",
+          "[SOP Semantics][D3-R28][pos]") {
+  accepted(program("make(x) { return (y) => x + y; }\n", "g = make(5); n = g(1);"));
 }
 
 TEST_CASE("SOP Semantics: D3-R28 a lambda that captures an owner or a borrow "
@@ -180,6 +206,10 @@ TEST_CASE("SOP Semantics: D3-R28 a lambda that captures an owner or a borrow "
     rejected(program(READ_ELEM, "s = [alloc 1]; "
                                 "for (e : &s) { g = (x) => x + readElem(e); }"),
              OWNED_CAPTURE, captures("e"));
+  }
+  SECTION("a generic capture of a borrow") {
+    rejected(program("make(x) { return (y) => x; }\n", "p = alloc 1; g = make(&p);"),
+               "which a lambda captures");
   }
 }
 

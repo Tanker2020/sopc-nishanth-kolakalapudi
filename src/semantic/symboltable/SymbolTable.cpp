@@ -110,6 +110,12 @@ ASTSumTypeDecl *SymbolTable::getConstructorOwner(std::string tag) {
   return nullptr;
 }
 
+std::string SymbolTable::lambdaLabel(ASTLambdaExpr *lambda) {
+  return PrettyPrinter::printExpr(lambda) + " @" +
+         std::to_string(lambda->getLine()) + ":" +
+         std::to_string(lambda->getColumn());
+}
+
 void SymbolTable::print(std::ostream &s) {
   s << "Functions : {";
   const char *sep = "";
@@ -119,11 +125,6 @@ void SymbolTable::print(std::ostream &s) {
   }
   s << "}\n";
 
-  auto lambdaLabel = [](ASTLambdaExpr *lambda) {
-    return PrettyPrinter::printExpr(lambda) + " @" +
-           std::to_string(lambda->getLine()) + ":" +
-           std::to_string(lambda->getColumn());
-  };
   if (!lambdaOrder.empty()) {
     s << "Lambdas : {";
     sep = "";

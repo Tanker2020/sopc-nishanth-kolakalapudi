@@ -78,6 +78,13 @@ public:
    */
   std::vector<ASTDeclNode *> getLambdaParams(ASTLambdaExpr *lambda);
 
+  /*! \brief Every lambda in the program, in source order. */
+  const std::vector<ASTLambdaExpr *> &getLambdas() const { return lambdaOrder; }
+
+  /*! \brief How the views designate a lambda: its normalized text and
+   *  position, e.g. `(x) => (x + 1) @4:6` (D2-R40). */
+  static std::string lambdaLabel(ASTLambdaExpr *lambda);
+
   /*! \brief Return the declaration that one particular variable use refers to.
    *
    * Why it exists: getLocal(name, function) answers by name, which is enough

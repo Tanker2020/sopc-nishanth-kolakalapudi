@@ -17,6 +17,7 @@ class ASTCaseStmt;
 class ASTDeRefExpr;
 class ASTPattern;
 class ASTSeqForStmt;
+class ASTLambdaExpr;
 class ASTFunction;
 class ASTVariableExpr;
 
@@ -129,6 +130,14 @@ private:
   std::vector<std::pair<ASTFunAppExpr *, std::set<ASTDeclNode *>>> heldBorrows;
   /// Owners a sequence for borrows (`for (e : &s)`) while its body runs.
   std::vector<std::pair<ASTSeqForStmt *, std::set<ASTDeclNode *>>> loopBorrows;
+
+  /// Parameters of the lambda whose body is being analysed, by name: they
+  /// shadow the enclosing function's names (D3-R25).
+  std::map<std::string, ASTDeclNode *> lambdaParams;
+
+  /*! \brief Analyse a lambda's body on its own: an owned parameter starts
+   *  Owned, as an owned formal does, and may be moved at most once. */
+  void analyzeLambda(ASTLambdaExpr *lambda);
 
   /*! \brief Reject moving \p decl while an enclosing for borrows it. */
   void checkNotLoopBorrowed(ASTVariableExpr *varExpr, ASTDeclNode *decl) const;

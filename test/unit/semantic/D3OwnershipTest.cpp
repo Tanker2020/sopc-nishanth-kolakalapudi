@@ -121,6 +121,11 @@ TEST_CASE("SOP Semantics: D3-R7 an owned element taken by value is rejected",
   SECTION("placed in a literal") {
     rejected(program("s = [alloc 1]; t = [s[0]];"), OWNED_ELEMENT);
   }
+  SECTION("a generic element taken at an owned instance") {
+    rejected(program("touch(q) { var t; t = [q[0]]; return q; }\n",
+                       "s = [alloc 1]; t = touch(s);"),
+               OWNED_ELEMENT);
+  }
 }
 
 // ===========================================================================
@@ -143,6 +148,11 @@ TEST_CASE("SOP Semantics: D3-R10 a slice of owned elements is rejected",
   }
   SECTION("an unnamed slice of owned elements") {
     rejected(program("s = [alloc 1, alloc 2]; n = #s[0:1];"), COPYING_SLICE);
+  }
+  SECTION("a generic slice at an owned instance") {
+    rejected(program("touch(q) { var t; t = q[:]; return q; }\n",
+                       "s = [alloc 1]; t = touch(s);"),
+               COPYING_SLICE);
   }
 }
 
@@ -201,6 +211,12 @@ TEST_CASE("SOP Semantics: D3-R14 a for body that changes ownership is "
   SECTION("a move in a sequence-for body") {
     rejected(program("s = [1]; u = [2]; for (e : &s) { t = u; }"),
              MOVE_IN_LOOP);
+  }
+  SECTION("a generic formal passed on only inside a for") {
+    rejected(program(PASS + "repeat(q) { var i, x; for (i : 1 .. 0) { x = pass(q); } "
+                              "return 0; }\n",
+                       "p = alloc 1; n = repeat(p);"),
+               "generic formal 'q' of 'repeat'");
   }
 }
 
@@ -278,6 +294,11 @@ TEST_CASE("SOP Semantics: D3-R22 a callee that knows its elements own",
                ContainsSubstring("firstOf : 1 destroy"));
 }
 
+TEST_CASE("SOP Semantics: D3-R22 a generic callee returns the literal it built",
+          "[SOP Semantics][D3-R22][pos]") {
+  accepted(program("wrap(q) { return [q]; }\n", "s = wrap(alloc 1); n = #s;"));
+}
+
 TEST_CASE("SOP Semantics: D3-R22 a sequence of owners passed to a generic "
           "callee is rejected",
           "[SOP Semantics][D3-R22][neg]") {
@@ -288,5 +309,10 @@ TEST_CASE("SOP Semantics: D3-R22 a sequence of owners passed to a generic "
   SECTION("nested sequences") {
     rejected(program(SIZE, "t = [[1, 2], [3]]; n = size(t);"),
              OWNED_BY_VALUE);
+  }
+  SECTION("a generic callee reuses what it placed in a literal") {
+    rejected(program("box(q) { var s; s = [q]; return q; }\n",
+                       "p = alloc 1; r = box(p);"),
+               "uses it again after passing it on");
   }
 }

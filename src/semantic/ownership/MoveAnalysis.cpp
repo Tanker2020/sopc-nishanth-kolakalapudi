@@ -19,6 +19,8 @@
 #include "ASTFunAppExpr.h"
 #include "ASTIfStmt.h"
 #include "ASTIndexExpr.h"
+#include "ASTLambdaExpr.h"
+#include "ASTVisitor.h"
 #include "ASTOutputStmt.h"
 #include "ASTProgram.h"
 #include "ASTRangeForStmt.h"
@@ -155,6 +157,41 @@ void MoveAnalysis::analyzeFunction(ASTFunction *f) {
                decl->getName());
   }
   plan.atExit.push_back({f, std::move(owned)});
+
+  // Each lambda in f runs when it is called, not where it is written, so its
+  // body is checked separately (evalExpr skips it).
+  struct Lambdas : public ASTVisitor {
+    std::vector<ASTLambdaExpr *> found;
+    bool visit(ASTLambdaExpr *element) override {
+      found.push_back(element);
+      return true;
+    }
+  } lambdas;
+  f->accept(&lambdas);
+  for (auto *lambda : lambdas.found) {
+    analyzeLambda(lambda);
+  }
+}
+
+void MoveAnalysis::analyzeLambda(ASTLambdaExpr *lambda) {
+  StateMap state;
+  lambdaParams.clear();
+  for (auto *param : lambda->getParams()) {
+    lambdaParams[param->getName()] = param;
+    if (classifier->classify(param) == OwnershipClass::Own) {
+      state[param] = OwnershipState::Owned;
+    }
+  }
+  // The body is the lambda's result: an owned parameter it names is returned.
+  auto *body = lambda->getBody();
+  auto *bodyVar = dynamic_cast<ASTVariableExpr *>(body);
+  ASTDeclNode *decl = bodyVar ? resolveVar(bodyVar->getName()) : nullptr;
+  if (decl != nullptr && classifier->classify(decl) == OwnershipClass::Own) {
+    consumeVar(bodyVar, decl, state, "ownership moved by return", "return");
+  } else {
+    evalExpr(body, state);
+  }
+  lambdaParams.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -512,6 +549,12 @@ void MoveAnalysis::evalExpr(ASTNode *node, StateMap &state) {
     return;
   }
 
+  // Evaluating a lambda only makes a function value: its body runs when it
+  // is called, on its own parameters, and what it captures is Copy (D3-R28).
+  if (dynamic_cast<ASTLambdaExpr *>(node) != nullptr) {
+    return;
+  }
+
   // A constructor payload takes ownership of an Own variable: the box owns it
   // from here on, so the variable is moved exactly as if it were passed to a
   // consuming call. A sequence literal's elements are moved the same way: the
@@ -673,6 +716,11 @@ void MoveAnalysis::collectBorrowedOwners(ASTNode *node,
 // ---------------------------------------------------------------------------
 
 ASTDeclNode *MoveAnalysis::resolveVar(const std::string &name) const {
+  // Inside a lambda body its parameters come first.
+  auto param = lambdaParams.find(name);
+  if (param != lambdaParams.end()) {
+    return param->second;
+  }
   // Try local (parameter or var-declared) first.
   if (currentFuncDecl) {
     auto *local = sym->getLocal(name, currentFuncDecl);

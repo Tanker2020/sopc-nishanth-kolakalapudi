@@ -2,6 +2,7 @@
 #include "ASTCaseStmt.h"
 #include "ASTCtorPattern.h"
 #include "ASTIndexExpr.h"
+#include "ASTLambdaExpr.h"
 #include "ASTLengthExpr.h"
 #include "ASTPattern.h"
 #include "ASTRangeForStmt.h"
@@ -39,6 +40,11 @@ TypeConstraintVisitor::TypeConstraintVisitor(
 std::shared_ptr<TopType> TypeConstraintVisitor::astToVar(ASTNode *n) {
   if (auto ve = dynamic_cast<ASTVariableExpr *>(n)) {
     ASTDeclNode *canonical;
+    // The declaration this use resolved to: a lambda parameter shadows a
+    // local of the same name (D3-R25). By name for nodes the table never saw.
+    if ((canonical = symbolTable->resolve(ve))) {
+      return std::make_shared<TopVar>(canonical);
+    }
     if ((canonical = symbolTable->getLocal(ve->getName(), scope.top()))) {
       return std::make_shared<TopVar>(canonical);
     } else if ((canonical = symbolTable->getFunction(ve->getName()))) {
@@ -510,4 +516,21 @@ void TypeConstraintVisitor::endVisit(ASTSeqForStmt *element) {
       astToVar(element->getSequence()),
       std::make_shared<TopBorrowRef>(
           std::make_shared<TopSeq>(elementVar(element))));
+}
+
+/*! \brief Type constraints for a lambda.
+ *
+ * Type rule for "(X1, ..., Xn) => E":
+ *   [[(X1, ..., Xn) => E]] = ([[X1]], ..., [[Xn]]) -> [[E]]
+ * Each use of Xi in E resolves to the parameter (astToVar), so the lambda's
+ * type is monomorphic: every call of its value shares it (D3-R24).
+ */
+void TypeConstraintVisitor::endVisit(ASTLambdaExpr *element) {
+  std::vector<std::shared_ptr<TopType>> params;
+  for (auto *param : element->getParams()) {
+    params.push_back(astToVar(param));
+  }
+  constraintHandler->handle(
+      astToVar(element),
+      std::make_shared<TopFunction>(params, astToVar(element->getBody())));
 }

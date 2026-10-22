@@ -6,10 +6,12 @@
 #include "ASTAllocExpr.h"
 #include "ASTBinaryExpr.h"
 #include "ASTFunction.h"
+#include "ASTLambdaExpr.h"
 #include "ASTProgram.h"
 #include "ASTSeqLitExpr.h"
 #include "ASTSumTypeDecl.h"
 #include "ASTSumVariant.h"
+#include "ASTVariableExpr.h"
 #include "ASTVisitor.h"
 #include "OwnershipClassifier.h"
 #include "ReferenceMode.h"
@@ -232,6 +234,56 @@ void OwnershipTypeRules::checkEmptyLiterals(ASTProgram *p,
   }
 }
 
+std::vector<std::pair<ASTVariableExpr *, ASTDeclNode *>>
+OwnershipTypeRules::captures(SymbolTable *sym, ASTLambdaExpr *lambda) {
+  // The parameters of this lambda and of the lambdas inside it are its own;
+  // any other local a use resolves to is captured.
+  struct Visitor : public ASTVisitor {
+    std::set<ASTDeclNode *> own;
+    std::vector<ASTVariableExpr *> uses;
+    bool visit(ASTLambdaExpr *element) override {
+      for (auto *param : element->getParams()) {
+        own.insert(param);
+      }
+      return true;
+    }
+    void endVisit(ASTVariableExpr *element) override {
+      uses.push_back(element);
+    }
+  } visitor;
+  lambda->accept(&visitor);
+
+  std::vector<std::pair<ASTVariableExpr *, ASTDeclNode *>> found;
+  for (auto *use : visitor.uses) {
+    auto *decl = sym->resolve(use);
+    if (decl == nullptr || visitor.own.count(decl) > 0 ||
+        sym->getFunction(use->getName()) == decl) {
+      continue; // its own parameter, or a function name
+    }
+    found.push_back({use, decl});
+  }
+  return found;
+}
+
+void OwnershipTypeRules::checkCaptures(SymbolTable *sym, TypeInference *types) {
+  for (auto *lambda : sym->getLambdas()) {
+    for (auto [use, decl] : captures(sym, lambda)) {
+      auto type = types->getInferredType(decl);
+      if (OwnershipClassifier::classifyType(type.get()) != OwnershipClass::Own &&
+          !containsBorrow(type.get())) {
+        continue; // a Copy value is copied in when the lambda is made
+      }
+      std::ostringstream oss;
+      oss << "Ownership error on line " << use->getLine() << ": lambda "
+          << SymbolTable::lambdaLabel(lambda) << " captures '"
+          << use->getName() << "' (" << *type
+          << "), but a lambda may capture only Copy values that hold no "
+             "borrow; pass it to the lambda as an argument instead";
+      RuleToggles::reject("lambda-capture", oss.str());
+    }
+  }
+}
+
 void OwnershipTypeRules::checkAllocPayloads(ASTProgram *p,
                                             TypeInference *types) {
   SEMANTIC_LOG(1, "alloc-payload") << "start";
@@ -355,6 +407,27 @@ void OwnershipTypeRules::checkBorrowComponents(ASTProgram *p, SymbolTable *sym,
         << kComponentAdvice;
     RuleToggles::reject("borrow-component", oss.str());
   });
+
+  // Sequence elements: a sequence is heap storage, like an alloc payload.
+  for (auto *f : p->getFunctions()) {
+    struct Literals : public ASTVisitor {
+      std::vector<ASTSeqLitExpr *> found;
+      void endVisit(ASTSeqLitExpr *element) override { found.push_back(element); }
+    } literals;
+    f->accept(&literals);
+    for (auto *literal : literals.found) {
+      auto seq =
+          std::dynamic_pointer_cast<TopSeq>(types->getInferredType(literal));
+      if (seq == nullptr || !containsBorrow(seq->getElementType().get())) {
+        continue;
+      }
+      std::ostringstream oss;
+      oss << "Ownership error on line " << literal->getLine()
+          << ": sequence element holds a borrow (" << *seq->getElementType()
+          << ")" << kComponentAdvice;
+      RuleToggles::reject("borrow-component", oss.str());
+    }
+  }
 
   SEMANTIC_LOG(1, "borrow-components") << "complete";
 }

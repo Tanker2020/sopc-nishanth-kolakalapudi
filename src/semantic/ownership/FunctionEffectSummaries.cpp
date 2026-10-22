@@ -15,6 +15,10 @@
 #include "ASTVisitor.h"
 #include "CallGraph.h"
 #include "ASTIfStmt.h"
+#include "ASTLambdaExpr.h"
+#include "ASTRangeForStmt.h"
+#include "ASTSeqForStmt.h"
+#include "ASTSeqLitExpr.h"
 #include "ASTReturnStmt.h"
 #include "ASTVariableExpr.h"
 #include "ASTWhileStmt.h"
@@ -198,6 +202,11 @@ void noteForwards(ASTNode *node, OriginState &state,
   if (node == nullptr) {
     return;
   }
+  // A lambda's body runs when the lambda is called, on its own parameters; a
+  // name it shares with this function is not this function's (D3-R25).
+  if (dynamic_cast<ASTLambdaExpr *>(node) != nullptr) {
+    return;
+  }
   if (auto *var = dynamic_cast<ASTVariableExpr *>(node)) {
     auto origin = originForExpr(var, state, sym, functionDecl);
     if (origin.origin == FunctionEffectSummaries::ReturnOrigin::FromFormal &&
@@ -243,8 +252,37 @@ void noteForwards(ASTNode *node, OriginState &state,
     }
     return;
   }
+  // A formal placed in a literal may have moved into the sequence (at an
+  // owned instance), so a later use is a reuse. It is not disposed of: the
+  // sequence still has to be, unless it is returned (analyzeBody).
+  if (auto *literal = dynamic_cast<ASTSeqLitExpr *>(node)) {
+    for (auto *element : literal->getElements()) {
+      noteForwards(element, state, log, sym, functionDecl);
+      auto origin = originForExpr(element, state, sym, functionDecl);
+      if (origin.origin == FunctionEffectSummaries::ReturnOrigin::FromFormal) {
+        state.maybeForwarded.insert(origin.formalIndex);
+      }
+    }
+    return;
+  }
   for (auto &child : node->getChildren()) {
     noteForwards(child.get(), state, log, sym, functionDecl);
+  }
+}
+
+/* Formals placed (directly, or in a nested literal) in \p expr's literal. */
+void literalFormals(ASTExpr *expr, const OriginState &state, SymbolTable *sym,
+                    ASTDeclNode *functionDecl, std::set<int> &formals) {
+  auto *literal = dynamic_cast<ASTSeqLitExpr *>(expr);
+  if (literal == nullptr) {
+    return;
+  }
+  for (auto *element : literal->getElements()) {
+    auto origin = originForExpr(element, state, sym, functionDecl);
+    if (origin.origin == FunctionEffectSummaries::ReturnOrigin::FromFormal) {
+      formals.insert(origin.formalIndex);
+    }
+    literalFormals(element, state, sym, functionDecl, formals);
   }
 }
 
@@ -362,6 +400,28 @@ OriginState analyzeStmtOrigins(ASTStmt *stmt, OriginState state,
     return joined;
   }
 
+  // Both for forms are loops like while: the header is evaluated once, the
+  // body may run zero times, and a second iteration may reuse a formal.
+  ASTStmt *forBody = nullptr;
+  if (auto *rangeFor = dynamic_cast<ASTRangeForStmt *>(stmt)) {
+    noteForwards(rangeFor->getLow(), state, log, sym, functionDecl);
+    noteForwards(rangeFor->getHigh(), state, log, sym, functionDecl);
+    noteForwards(rangeFor->getStep(), state, log, sym, functionDecl);
+    forBody = rangeFor->getBody();
+  } else if (auto *seqFor = dynamic_cast<ASTSeqForStmt *>(stmt)) {
+    noteForwards(seqFor->getSequence(), state, log, sym, functionDecl);
+    forBody = seqFor->getBody();
+  }
+  if (forBody != nullptr) {
+    auto bodyState = analyzeStmtOrigins(forBody, state, log, sym, functionDecl);
+    auto joined = joinStates(state, bodyState);
+    std::vector<ForwardRecord> scratchLog;
+    auto again = analyzeStmtOrigins(forBody, joined, scratchLog, sym,
+                                    functionDecl);
+    joined.reused.insert(again.reused.begin(), again.reused.end());
+    return joined;
+  }
+
   if (auto *caseStmt = dynamic_cast<ASTCaseStmt *>(stmt)) {
     noteForwards(caseStmt->getCaseExpr(), state, log, sym, functionDecl);
     auto arms = caseStmt->getArms();
@@ -422,6 +482,8 @@ BodyFacts analyzeBody(ASTFunction *f, SymbolTable *sym) {
   } else {
     noteForwards(ret->getArg(), state, facts.log, sym, f->getDecl());
     facts.returned = originForExpr(ret->getArg(), state, sym, f->getDecl());
+    // Returning a literal returns the formals in it: they are disposed of.
+    literalFormals(ret->getArg(), state, sym, f->getDecl(), state.forwarded);
   }
   facts.forwarded = state.forwarded;
   facts.reused = state.reused;
@@ -600,6 +662,22 @@ FunctionEffectSummaries::build(ASTProgram *ast, SymbolTable *sym,
             joinRequirement(summary.formalRequirement[i], CopyRequirement::Self);
         summary.formalRequirementReasons[i] |= NotDisposed;
       }
+      // A sequence formal whose element type is generic is released by the
+      // callee's one destroy, compiled without knowing the elements, so the
+      // elements of its instance must be Copy (D3-R22). Returning it or
+      // passing it on hands the release to someone else.
+      auto *seq = dynamic_cast<const TopSeq *>(formalType.get());
+      const TopType *innermost = seq;
+      while (auto *inner = dynamic_cast<const TopSeq *>(innermost)) {
+        innermost = inner->getElementType().get();
+      }
+      if (seq != nullptr &&
+          OwnershipTypeRules::classDependsOnInstantiation(innermost) &&
+          !returned && !summary.formalForwarded[i]) {
+        summary.formalRequirement[i] =
+            joinRequirement(summary.formalRequirement[i], CopyRequirement::Self);
+        summary.formalRequirementReasons[i] |= ReleasesElements;
+      }
     }
 
     result->summaries[f->getDecl()] = std::move(summary);
@@ -689,14 +767,18 @@ void FunctionEffectSummaries::resolveRequirements(
       }
       subject = ref->getReferencedType().get();
     }
-    // `(*p)[i]` taken: what must be Copy is an element of the sequence, not
-    // the sequence (which is always Own).
-    if (reasons & ReadsElementThroughBorrow) {
+    // `(*p)[i]` taken, or a `Seq(α)` formal released: what must be Copy is an
+    // element of the sequence, not the sequence (which is always Own).
+    if (reasons & (ReadsElementThroughBorrow | ReleasesElements | TakesElement)) {
       if (auto *seq = dynamic_cast<const TopSeq *>(subject)) {
         subject = seq->getElementType().get();
       }
     }
     if (OwnershipClassifier::classifyType(subject) == OwnershipClass::Own) {
+      return Verdict::Violated;
+    }
+    // A captured value may not hold a borrow either: the lambda outlives it.
+    if ((reasons & Captured) && OwnershipTypeRules::containsBorrow(subject)) {
       return Verdict::Violated;
     }
     if (OwnershipTypeRules::classDependsOnInstantiation(subject)) {
@@ -765,6 +847,40 @@ void FunctionEffectSummaries::resolveRequirements(
             bool selfViolated =
                 judgeOne(CopyRequirement::Self, actualType.get(), reasons) ==
                 Verdict::Violated;
+            if (selfViolated && (reasons & Captured)) {
+              std::ostringstream capture;
+              capture << "Ownership error on line " << call->getLine()
+                      << ": call " << *call << " passes " << *actuals[i]
+                      << " to formal '" << s->formalNames[i] << "' of '"
+                      << s->functionName
+                      << "', which a lambda captures; a lambda may capture "
+                         "only Copy values that hold no borrow";
+              RuleToggles::reject("lambda-capture", capture.str());
+              continue;
+            }
+            if (selfViolated && (reasons & TakesElement)) {
+              std::ostringstream take;
+              take << "Ownership error on line " << call->getLine()
+                   << ": call " << *call << " passes a sequence of owners to "
+                   << "formal '" << s->formalNames[i] << "' of '"
+                   << s->functionName
+                   << "', which takes an element out by value or slices it; "
+                      "an owned element may not be taken by value, and a "
+                      "copying slice would duplicate owned elements";
+              RuleToggles::reject("owned-element", take.str());
+              continue;
+            }
+            if (selfViolated && (reasons & ReleasesElements)) {
+              std::ostringstream drop;
+              drop << "Ownership error on line " << call->getLine()
+                   << ": owned sequence passed by value to formal '"
+                   << s->formalNames[i] << "' of '" << s->functionName
+                   << "': its elements own, and the callee releases the "
+                      "sequence without knowing its element type; lend it (&"
+                   << *actuals[i] << ") or have the callee return it";
+              RuleToggles::reject("sequence-drop", drop.str());
+              continue;
+            }
             std::ostringstream oss;
             oss << "call " << *call << " on line " << call->getLine();
             if (selfViolated && (reasons & NotDisposed) &&
@@ -881,6 +997,18 @@ void FunctionEffectSummaries::resolveRequirements(
     auto actuals = call->getActuals();
     CallEffect effect;
     effect.consumes.assign(actuals.size(), false);
+    if (targets.empty()) {
+      // A call through a function value with no named target reaches a
+      // lambda (the call graph holds named functions only). A lambda takes
+      // every owned actual, releasing it or returning it (D3-R27), which is
+      // also what every formal mode below decides for an owned actual.
+      for (std::size_t i = 0; i < actuals.size(); ++i) {
+        effect.consumes[i] =
+            OwnershipClassifier::classifyType(
+                types->getInferredType(actuals[i], scope).get()) ==
+            OwnershipClass::Own;
+      }
+    }
     bool first = true;
     for (const Summary *s : targets) {
       std::vector<bool> consumes(actuals.size(), false);

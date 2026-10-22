@@ -109,6 +109,20 @@ TEST_CASE("SOP Semantics: D3-R18 a borrowed binder that is kept is rejected",
     rejected(program("s = [alloc 1]; for (e : &s) { t = [e]; }"),
              STORED_BINDER);
   }
+  SECTION("stored through a call") {
+    rejected(program(PASS, "s = [alloc 1]; for (e : &s) { t = pass(e); }"),
+               "escapes into assignment");
+  }
+  SECTION("used after its loop") {
+    rejected(program(READ_ELEM, "s = [alloc 1]; acc = 0; "
+                                  "for (e : &s) { acc = acc + readElem(e); } "
+                                  "n = readElem(e);"),
+               "may not be used after its loop");
+  }
+  SECTION("a borrow placed in a literal") {
+    rejected(program(PASS, "p = alloc 1; s = [pass(&p)];"),
+               "escapes into sequence element");
+  }
 }
 
 // ===========================================================================

@@ -14,12 +14,14 @@
 #include "ASTFunction.h"
 #include "ASTIfStmt.h"
 #include "ASTIndexExpr.h"
+#include "ASTLambdaExpr.h"
 #include "ASTLengthExpr.h"
 #include "ASTOutputStmt.h"
 #include "ASTProgram.h"
 #include "ASTRangeForStmt.h"
 #include "ASTReturnStmt.h"
 #include "ASTSeqForStmt.h"
+#include "ASTSeqLitExpr.h"
 #include "ASTSliceExpr.h"
 #include "ASTSumCtorExpr.h"
 #include "ASTVariableExpr.h"
@@ -194,6 +196,7 @@ public:
     current = f;
     aliasNames.clear();
     borrowedBinders.clear();
+    expiredBinders.clear();
     requirements[f->getDecl()].assign(
         f->getFormals().size(), FunctionEffectSummaries::FormalRequirement{});
     for (auto *stmt : f->getStmts()) {
@@ -232,6 +235,9 @@ private:
   std::set<std::string> aliasNames;
   /// Names of sequence-for binders that are borrows, in scope (D3-R18).
   std::set<std::string> borrowedBinders;
+  /// Borrowed binders whose loop has ended: the element borrow they held is
+  /// over, so the name may not be used again until a loop rebinds it.
+  std::set<std::string> expiredBinders;
 
   void checkStmt(ASTStmt *stmt) {
     if (auto *assign = dynamic_cast<ASTAssignStmt *>(stmt)) {
@@ -311,14 +317,35 @@ private:
       // the binder of `case *e`, it may only be passed on.
       auto saved = borrowedBinders;
       auto *binder = seqFor->getBinder();
+      expiredBinders.erase(binder->getName());
       auto binderType = types->getInferredType(binder, current->getDecl());
-      if (dynamic_cast<const ReferenceType *>(binderType.get()) != nullptr) {
+      bool borrowed =
+          dynamic_cast<const ReferenceType *>(binderType.get()) != nullptr;
+      if (borrowed) {
         borrowedBinders.insert(binder->getName());
       } else {
         borrowedBinders.erase(binder->getName());
       }
+      // A generic body chose the binder to be the element itself (D3-R16),
+      // which is sound only for Copy elements: each call decides.
+      if (!borrowed && decidedByCalls(binderType.get())) {
+        auto *iterable = seqFor->getSequence();
+        if (auto *borrow = dynamic_cast<ASTBorrowExpr *>(iterable)) {
+          requireOn(borrow->getVar(), iterable, CopyRequirement::Self,
+                    FunctionEffectSummaries::TakesElement,
+                    "walk a formal parameter directly");
+        } else {
+          requireOn(iterable, iterable, CopyRequirement::Referent,
+                    FunctionEffectSummaries::MovesOutOfBorrow |
+                        FunctionEffectSummaries::ReadsElementThroughBorrow,
+                    "walk a formal parameter directly");
+        }
+      }
       checkStmt(seqFor->getBody());
       borrowedBinders = saved;
+      if (borrowed) {
+        expiredBinders.insert(binder->getName());
+      }
       return;
     }
     if (auto *ret = dynamic_cast<ASTReturnStmt *>(stmt)) {
@@ -347,6 +374,15 @@ private:
                "reborrowed (&"
             << var->getName() << ").";
         RuleToggles::reject("alias-binder", oss.str());
+      }
+      if (expiredBinders.count(var->getName()) > 0) {
+        std::ostringstream oss;
+        oss << "Ownership error on line " << var->getLine() << ": '"
+            << var->getName()
+            << "' borrowed an element of the sequence its loop walked, and "
+               "that borrow ended with the loop; a borrowed binder may not be "
+               "used after its loop.";
+        RuleToggles::reject("loop-binder", oss.str());
       }
       if (ctx == Ctx::Taken && borrowedBinders.count(var->getName()) > 0) {
         std::ostringstream oss;
@@ -378,6 +414,23 @@ private:
       for (auto *actual : call->getActuals()) {
         checkExpr(actual, Ctx::Argument);
       }
+    } else if (auto *literal = dynamic_cast<ASTSeqLitExpr *>(expr)) {
+      // An element lives in the sequence's heap storage, like a payload.
+      for (auto *element : literal->getElements()) {
+        checkExpr(element, Ctx::Taken, "sequence element");
+      }
+    } else if (auto *lambda = dynamic_cast<ASTLambdaExpr *>(expr)) {
+      // A generic capture is judged at each call, like a generic payload: the
+      // instance must be Copy and hold no borrow (D3-R28).
+      for (auto [use, decl] : OwnershipTypeRules::captures(sym, lambda)) {
+        auto type = types->getInferredType(decl);
+        if (decidedByCalls(type.get())) {
+          requireOn(use, use, CopyRequirement::Self,
+                    FunctionEffectSummaries::Captured,
+                    "capture a formal parameter directly");
+        }
+      }
+      checkExpr(lambda->getBody(), Ctx::Taken);
     } else if (auto *index = dynamic_cast<ASTIndexExpr *>(expr)) {
       checkExpr(index->getBase(), Ctx::Base);
       checkExpr(index->getIndex(), Ctx::Taken);
@@ -450,6 +503,13 @@ private:
       return {true, true, borrow->getLine(), borrow->getColumn(), repr(borrow),
               0};
     }
+    // A borrowed loop binder is a borrow of the current element (D3-R18).
+    if (auto *var = dynamic_cast<ASTVariableExpr *>(expr)) {
+      if (borrowedBinders.count(var->getName()) > 0) {
+        return {true, true, var->getLine(), var->getColumn(), repr(var), 0};
+      }
+      return {};
+    }
     auto *call = dynamic_cast<ASTFunAppExpr *>(expr);
     if (call == nullptr) {
       return {};
@@ -459,6 +519,20 @@ private:
         calleeVar != nullptr ? sym->getFunction(calleeVar->getName()) : nullptr;
     const auto *summary =
         calleeDecl != nullptr ? effects->get(calleeDecl) : nullptr;
+    if (calleeDecl == nullptr &&
+        OwnershipTypeRules::containsBorrow(types->getInferredType(call).get())) {
+      // A call through a function value (a lambda, say) has no summary to
+      // say which actual it returns. Its result can hold a borrow, so it may
+      // be any borrowed actual: take the first.
+      for (auto *actual : call->getActuals()) {
+        auto origin = borrowOrigin(actual);
+        if (origin.derived) {
+          origin.hop++;
+          return origin;
+        }
+      }
+      return {};
+    }
     if (summary == nullptr ||
         (summary->returnOrigin !=
              FunctionEffectSummaries::ReturnOrigin::FromFormal &&
@@ -518,14 +592,21 @@ private:
   /* `s[i]` taken by value (D3-R7, D3-R20). A Copy element is copied out. An
    * owned element would get a second owner: rejected, worded by whether it
    * was reached through a borrow. A generic element is judged at each call:
-   * through `*p`, on p's actual (like `*p` itself); by value, the call that
-   * passed the sequence in already decided it (D3-R22). */
+   * through `*p`, on p's actual (like `*p` itself); by value, on the
+   * elements of the formal's actual. */
   void checkElementTaken(ASTIndexExpr *index) {
     auto element = types->getInferredType(index);
     auto *deref = dynamic_cast<ASTDeRefExpr *>(index->getBase());
     if (OwnershipTypeRules::classDependsOnInstantiation(element.get())) {
+      if (!decidedByCalls(element.get())) {
+        return; // never instantiated: Copy
+      }
       if (deref != nullptr) {
         require(deref->getPtr(), index, "element");
+      } else {
+        requireOn(index->getBase(), index, CopyRequirement::Self,
+                  FunctionEffectSummaries::TakesElement,
+                  "index a formal parameter directly");
       }
       return;
     }
@@ -556,8 +637,15 @@ private:
     }
     auto element = seq->getElementType();
     if (OwnershipTypeRules::classDependsOnInstantiation(element.get())) {
+      if (!decidedByCalls(element.get())) {
+        return; // never instantiated: Copy
+      }
       if (auto *deref = dynamic_cast<ASTDeRefExpr *>(slice->getBase())) {
         require(deref->getPtr(), slice, "element");
+      } else {
+        requireOn(slice->getBase(), slice, CopyRequirement::Self,
+                  FunctionEffectSummaries::TakesElement,
+                  "slice a formal parameter directly");
       }
       return;
     }
@@ -574,7 +662,26 @@ private:
 
   /* Record that the body needs the value behind formal \p operand to be Copy
    * (or, for "element", the elements of the sequence behind it). */
+  using CopyRequirement = FunctionEffectSummaries::CopyRequirement;
+
   void require(ASTExpr *operand, ASTExpr *at, const char *what) {
+    unsigned reasons = FunctionEffectSummaries::MovesOutOfBorrow;
+    if (std::string(what) == "overwrite") {
+      reasons = FunctionEffectSummaries::OverwritesThroughBorrow;
+    } else if (std::string(what) == "element") {
+      reasons |= FunctionEffectSummaries::ReadsElementThroughBorrow;
+    }
+    requireOn(operand, at, CopyRequirement::Referent, reasons,
+              "dereference a formal parameter directly");
+  }
+
+  /* Record that formal \p operand's actual must satisfy \p kind (the value
+   * itself, or what it points at, must be Copy) for \p reasons: the type is
+   * still a variable here, so each call decides. An operand that is not a
+   * formal cannot be decided by anyone later, so it is rejected now; \p repair
+   * says what to write instead. */
+  void requireOn(ASTExpr *operand, ASTExpr *at, CopyRequirement kind,
+                 unsigned reasons, const char *repair) {
     auto *var = dynamic_cast<ASTVariableExpr *>(operand);
     auto *decl = var != nullptr
                      ? sym->getLocal(var->getName(), current->getDecl())
@@ -583,20 +690,17 @@ private:
     for (std::size_t i = 0; i < formals.size(); ++i) {
       if (formals[i] == decl) {
         auto &requirement = requirements[current->getDecl()][i];
-        requirement.kind = FunctionEffectSummaries::CopyRequirement::Referent;
-        if (std::string(what) == "overwrite") {
-          requirement.reasons |= FunctionEffectSummaries::OverwritesThroughBorrow;
-        } else if (std::string(what) == "element") {
-          requirement.reasons |=
-              FunctionEffectSummaries::MovesOutOfBorrow |
-              FunctionEffectSummaries::ReadsElementThroughBorrow;
-        } else {
-          requirement.reasons |= FunctionEffectSummaries::MovesOutOfBorrow;
+        if (requirement.kind == CopyRequirement::None) {
+          requirement.kind = kind;
+        } else if (requirement.kind != kind) {
+          requirement.kind = CopyRequirement::Both;
         }
+        requirement.reasons |= reasons;
         SEMANTIC_LOG(2, "alias-check")
             << "function=" << current->getName() << " formal=" << i
-            << " requires=referent-copy reason=" << what
-            << " line=" << at->getLine();
+            << " requires="
+            << (kind == CopyRequirement::Self ? "self-copy" : "referent-copy")
+            << " reasons=" << reasons << " line=" << at->getLine();
         return;
       }
     }
@@ -604,9 +708,20 @@ private:
     std::ostringstream oss;
     oss << "Ownership error on line " << at->getLine()
         << ": cannot tell whether '" << repr(at)
-        << "' is an owned value; dereference a formal parameter directly so "
-           "the decision can be made where the function is called.";
+        << "' is an owned value; " << repair
+        << " so the decision can be made where the function is called.";
     RuleToggles::reject("alias-undecidable", oss.str());
+  }
+
+  /* A type whose class a call could still decide: a variable (or a mode
+   * variable) that occurs in the enclosing function's type. One that does not
+   * is never instantiated, so it is Copy. */
+  bool decidedByCalls(const TopType *type) const {
+    if (!OwnershipTypeRules::classDependsOnInstantiation(type)) {
+      return false;
+    }
+    auto fnType = types->getInferredType(current->getDecl());
+    return OwnershipTypeRules::instantiableBy(type, fnType.get());
   }
 };
 

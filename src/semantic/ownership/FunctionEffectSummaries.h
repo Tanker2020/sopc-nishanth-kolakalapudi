@@ -46,6 +46,9 @@ public:
     NotDisposed = 1u << 4,       ///< formal neither returned nor passed on on every path
     Compared = 1u << 5,          ///< formal is an operand of == or != (address equality at an owned instance)
     ReadsElementThroughBorrow = 1u << 6, ///< `(*p)[i]` or `(*p)[a:b]` taken: the requirement is on the elements
+    ReleasesElements = 1u << 7,  ///< a `Seq(α)` formal the callee releases: its elements must be Copy
+    Captured = 1u << 8,          ///< a lambda captures the formal: Copy and no borrow (D3-R28)
+    TakesElement = 1u << 9,      ///< `s[i]` or `s[a:b]` of a by-value `Seq(α)` formal taken: its elements must be Copy
   };
 
   /*! \brief A requirement together with the reasons it was recorded. */

@@ -1,8 +1,13 @@
 #pragma once
 
 #include <string>
+#include <utility>
+#include <vector>
 
+class ASTDeclNode;
+class ASTLambdaExpr;
 class ASTProgram;
+class ASTVariableExpr;
 class SymbolTable;
 class TopType;
 class TypeInference;
@@ -34,6 +39,17 @@ public:
    *  type variable after solving, and the variable does not occur in the
    *  enclosing function's type, so no call can instantiate it either. */
   static void checkEmptyLiterals(ASTProgram *p, TypeInference *types);
+
+  /*! \brief Reject a lambda that captures (uses a name of its enclosing
+   *  function) a value that is Own or contains a borrow: a lambda value is
+   *  Copy and outlives what it could capture (D3-R28). */
+  static void checkCaptures(SymbolTable *sym, TypeInference *types);
+
+  /*! \brief The uses in \p lambda's body that capture: each resolves to a
+   *  local or formal of the enclosing function (not a parameter of this
+   *  lambda or of one inside it, and not a function), with its declaration. */
+  static std::vector<std::pair<ASTVariableExpr *, ASTDeclNode *>>
+  captures(SymbolTable *sym, ASTLambdaExpr *lambda);
 
   /*! \brief Reject an `alloc` whose payload is an owned value. */
   static void checkAllocPayloads(ASTProgram *p, TypeInference *types);

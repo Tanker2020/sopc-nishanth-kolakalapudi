@@ -37,6 +37,8 @@ const std::vector<std::string> &known() {
       "loop-binder",            // a borrowed for binder may only be passed on
       "owned-element",          // an owned element is borrowed, not taken
       "copying-slice",          // a slice is defined over Copy elements only
+      "sequence-drop",          // owned elements to a Seq(α) formal it releases
+      "lambda-capture",         // a lambda captures Copy, borrow-free values
       "join-agreement",         // owned on every path or on none
       "loop-body-invariant",    // a loop body leaves ownership unchanged
       "loop-condition",         // a loop condition moves nothing

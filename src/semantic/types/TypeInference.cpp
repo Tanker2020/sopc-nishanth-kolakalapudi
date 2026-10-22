@@ -3,6 +3,7 @@
 #include "TypeInference.h"
 #include "SymbolTable.h"
 #include "ASTExpr.h"
+#include "ASTLambdaExpr.h"
 #include "ASTSeqForStmt.h"
 #include "ASTVariableExpr.h"
 #include "ASTVisitor.h"
@@ -10,6 +11,7 @@
 #include "ReferenceMode.h"
 #include "ReferenceType.h"
 #include "TopBorrowRef.h"
+#include "TopModeVar.h"
 #include "TopMu.h"
 #include "TopSumType.h"
 #include "Unifier.h"
@@ -130,8 +132,11 @@ std::deque<ASTFunction *> topoSortNonRecursive(CallGraph *cg) {
 /*
  * Decide the binder of each sequence for in f, once f's constraints are
  * solved (D3-R16).  With T the solved element type and E the binder's type:
- * if T is Own, or E is already a reference, E = borrow&T; otherwise E = T.
- * This must happen in f's round, before a caller copies f's type.
+ * when T's class is known, E = borrow&T if T is Own and E = T if it is Copy.
+ * While T is still a variable, the body decides: E = borrow&T if E is already
+ * a reference, otherwise E = T (a generic body that keeps E is then judged at
+ * each call, BorrowChecker). This must happen in f's round, before a caller
+ * copies f's type.
  */
 void decideLoopBinders(ASTFunction *f, SymbolTable *symbols,
                        Unifier &unifier,
@@ -163,7 +168,16 @@ void decideLoopBinders(ASTFunction *f, SymbolTable *symbols,
           std::dynamic_pointer_cast<ReferenceMode>(binderType->getMode())
                   ->getMode() == ReferenceMode::Mode::Own);
 
-    if ((isOwn && isOwn(element.get())) || alreadyReference) {
+    // T's class is unknown while T is a variable or a reference whose mode
+    // is still a variable.
+    auto elementRef = std::dynamic_pointer_cast<ReferenceType>(element);
+    bool elementUnknown =
+        std::dynamic_pointer_cast<TopVar>(element) != nullptr ||
+        (elementRef != nullptr &&
+         std::dynamic_pointer_cast<TopModeVar>(elementRef->getMode()) != nullptr);
+    bool borrowBinder = elementUnknown ? alreadyReference
+                                       : (isOwn && isOwn(element.get()));
+    if (borrowBinder) {
       unifier.unify(binderVar, std::make_shared<TopBorrowRef>(elementVar));
     } else {
       unifier.unify(binderVar, elementVar);
@@ -289,6 +303,9 @@ std::shared_ptr<TopType> TypeInference::getInferredType(ASTExpr *node) {
 std::shared_ptr<TopType> TypeInference::getInferredType(ASTExpr *node,
                                                         ASTDeclNode *scope) {
   if (auto *ve = dynamic_cast<ASTVariableExpr *>(node)) {
+    if (auto *decl = symbols->resolve(ve)) {
+      return getInferredType(decl); // a lambda parameter shadows a local
+    }
     if (auto *decl = symbols->getLocal(ve->getName(), scope)) {
       return getInferredType(decl);
     }
@@ -354,11 +371,35 @@ void TypeInference::print(std::ostream &s) {
   }
   s << "\n}\n";
 
+  // Lambdas, designated as --psym designates them (D3-R23).
+  const auto &lambdas = symbols->getLambdas();
+  if (!lambdas.empty()) {
+    s << "\nLambdas : {\n";
+    sep = "  ";
+    for (auto *lambda : lambdas) {
+      s << sep << SymbolTable::lambdaLabel(lambda) << " : "
+        << *getInferredType(lambda);
+      sep = ",\n  ";
+    }
+    s << "\n}\n";
+  }
+
   for (auto f : symbols->getFunctions()) {
     s << "\nLocals for function " + f->getName() + " : {\n";
     sep = "  ";
     for (auto l : symbols->getLocals(f)) {
       s << sep << l->getName() << " : " << *getInferredType(l);
+      sep = ",\n  ";
+    }
+    s << "\n}\n";
+  }
+
+  for (auto *lambda : lambdas) {
+    s << "\nParams for lambda " << SymbolTable::lambdaLabel(lambda)
+      << " : {\n";
+    sep = "  ";
+    for (auto *param : lambda->getParams()) {
+      s << sep << param->getName() << " : " << *getInferredType(param);
       sep = ",\n  ";
     }
     s << "\n}\n";
