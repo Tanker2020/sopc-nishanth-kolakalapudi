@@ -135,6 +135,9 @@ struct OriginState {
    * behind the actual must be Copy, as for a move out of a borrow. */
   std::set<int> comparedReferent;
   std::vector<std::pair<ASTBinaryExpr *, ASTExpr *>> comparedUntracked;
+  /* Locals holding a literal built from formals (`s = [q]`): returning the
+   * local returns those formals, so it disposes of them. */
+  std::map<ASTDeclNode *, std::set<int>> literalFormalsOf;
 };
 
 bool sameOrigin(const OriginFact &a, const OriginFact &b) {
@@ -319,6 +322,14 @@ OriginState joinStates(const OriginState &left, const OriginState &right) {
   joined.comparedReferent = left.comparedReferent;
   joined.comparedReferent.insert(right.comparedReferent.begin(),
                                  right.comparedReferent.end());
+  // A local holds a literal of formals after the join only if it does, the
+  // same one, on both paths.
+  for (const auto &[decl, formals] : left.literalFormalsOf) {
+    auto it = right.literalFormalsOf.find(decl);
+    if (it != right.literalFormalsOf.end() && it->second == formals) {
+      joined.literalFormalsOf[decl] = formals;
+    }
+  }
   joined.comparedUntracked = left.comparedUntracked;
   joined.comparedUntracked.insert(joined.comparedUntracked.end(),
                                   right.comparedUntracked.begin(),
@@ -361,6 +372,13 @@ OriginState analyzeStmtOrigins(ASTStmt *stmt, OriginState state,
       state.origins.erase(lhsDecl);
     } else {
       state.origins[lhsDecl] = origin;
+    }
+    std::set<int> held;
+    literalFormals(assign->getRHS(), state, sym, functionDecl, held);
+    if (held.empty()) {
+      state.literalFormalsOf.erase(lhsDecl);
+    } else {
+      state.literalFormalsOf[lhsDecl] = held;
     }
     return state;
   }
@@ -483,7 +501,15 @@ BodyFacts analyzeBody(ASTFunction *f, SymbolTable *sym) {
     noteForwards(ret->getArg(), state, facts.log, sym, f->getDecl());
     facts.returned = originForExpr(ret->getArg(), state, sym, f->getDecl());
     // Returning a literal returns the formals in it: they are disposed of.
+    // So does returning a local that holds one.
     literalFormals(ret->getArg(), state, sym, f->getDecl(), state.forwarded);
+    if (auto *retVar = dynamic_cast<ASTVariableExpr *>(ret->getArg())) {
+      auto it = state.literalFormalsOf.find(
+          sym->getLocal(retVar->getName(), f->getDecl()));
+      if (it != state.literalFormalsOf.end()) {
+        state.forwarded.insert(it->second.begin(), it->second.end());
+      }
+    }
   }
   facts.forwarded = state.forwarded;
   facts.reused = state.reused;

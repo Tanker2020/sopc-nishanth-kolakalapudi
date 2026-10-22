@@ -390,6 +390,21 @@ void OwnershipTypeRules::checkBorrowComponents(ASTProgram *p, SymbolTable *sym,
     // LCOV_EXCL_STOP
   }
 
+  // Lambda results: a lambda value is a function too, and may be stored and
+  // called after the call that lent it a borrow has returned.
+  for (auto *lambda : sym->getLambdas()) {
+    auto fnType =
+        std::dynamic_pointer_cast<TopFunction>(types->getInferredType(lambda));
+    if (fnType == nullptr || !containsBorrow(fnType->getReturnType().get())) {
+      continue;
+    }
+    std::ostringstream oss;
+    oss << "Ownership error on line " << lambda->getLine() << ": lambda "
+        << SymbolTable::lambdaLabel(lambda) << " returns a borrow ("
+        << *fnType->getReturnType() << ")" << kComponentAdvice;
+    RuleToggles::reject("borrow-component", oss.str());
+  }
+
   // Alloc payloads.
   forEachAlloc(p, [&](ASTAllocExpr *element) {
     auto ref =

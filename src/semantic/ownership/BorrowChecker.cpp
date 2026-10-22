@@ -233,11 +233,20 @@ private:
   ASTFunction *current = nullptr;
   /// Names of alias binders in scope (the arms being checked).
   std::set<std::string> aliasNames;
-  /// Names of sequence-for binders that are borrows, in scope (D3-R18).
-  std::set<std::string> borrowedBinders;
+  /// Sequence-for binders that are borrows, in scope (D3-R18). Kept by
+  /// declaration, so a lambda parameter of the same name is not one.
+  std::set<ASTDeclNode *> borrowedBinders;
   /// Borrowed binders whose loop has ended: the element borrow they held is
-  /// over, so the name may not be used again until a loop rebinds it.
-  std::set<std::string> expiredBinders;
+  /// over, so the variable may not be used again until a loop rebinds it.
+  std::set<ASTDeclNode *> expiredBinders;
+
+  /// The declaration a use refers to (a lambda parameter shadows a local).
+  ASTDeclNode *declOf(ASTVariableExpr *var) const {
+    if (auto *decl = sym->resolve(var)) {
+      return decl;
+    }
+    return sym->getLocal(var->getName(), current->getDecl());
+  }
 
   void checkStmt(ASTStmt *stmt) {
     if (auto *assign = dynamic_cast<ASTAssignStmt *>(stmt)) {
@@ -256,7 +265,10 @@ private:
       auto *scrutinee = caseStmt->getCaseExpr();
       bool borrowed = dynamic_cast<ASTDeRefExpr *>(scrutinee) != nullptr;
       checkExpr(scrutinee, borrowed ? Ctx::Scrutinee : Ctx::Taken);
+      auto incoming = expiredBinders;
+      std::set<ASTDeclNode *> joined;
       for (auto *arm : caseStmt->getArms()) {
+        expiredBinders = incoming;
         // Every binding of the arm shadows an enclosing binding of the same
         // name for the arm's body. Under a borrowed scrutinee an Own-typed
         // binding names a payload the caller still owns: an alias. Binders are
@@ -277,7 +289,9 @@ private:
         }
         checkStmt(arm->getBody());
         aliasNames = saved;
+        joined.insert(expiredBinders.begin(), expiredBinders.end());
       }
+      expiredBinders = joined;
       return;
     }
     if (auto *block = dynamic_cast<ASTBlockStmt *>(stmt)) {
@@ -288,10 +302,16 @@ private:
     }
     if (auto *ifStmt = dynamic_cast<ASTIfStmt *>(stmt)) {
       checkExpr(ifStmt->getCondition(), Ctx::Taken);
+      // Each branch starts from the same binder expiry; afterwards a binder
+      // is expired if it is on either path.
+      auto incoming = expiredBinders;
       checkStmt(ifStmt->getThen());
+      auto afterThen = expiredBinders;
+      expiredBinders = incoming;
       if (ifStmt->getElse() != nullptr) {
         checkStmt(ifStmt->getElse());
       }
+      expiredBinders.insert(afterThen.begin(), afterThen.end());
       return;
     }
     if (auto *whileStmt = dynamic_cast<ASTWhileStmt *>(stmt)) {
@@ -317,14 +337,15 @@ private:
       // the binder of `case *e`, it may only be passed on.
       auto saved = borrowedBinders;
       auto *binder = seqFor->getBinder();
-      expiredBinders.erase(binder->getName());
+      auto *binderDecl = declOf(binder);
+      expiredBinders.erase(binderDecl);
       auto binderType = types->getInferredType(binder, current->getDecl());
       bool borrowed =
           dynamic_cast<const ReferenceType *>(binderType.get()) != nullptr;
       if (borrowed) {
-        borrowedBinders.insert(binder->getName());
+        borrowedBinders.insert(binderDecl);
       } else {
-        borrowedBinders.erase(binder->getName());
+        borrowedBinders.erase(binderDecl);
       }
       // A generic body chose the binder to be the element itself (D3-R16),
       // which is sound only for Copy elements: each call decides.
@@ -344,7 +365,7 @@ private:
       checkStmt(seqFor->getBody());
       borrowedBinders = saved;
       if (borrowed) {
-        expiredBinders.insert(binder->getName());
+        expiredBinders.insert(binderDecl);
       }
       return;
     }
@@ -375,7 +396,8 @@ private:
             << var->getName() << ").";
         RuleToggles::reject("alias-binder", oss.str());
       }
-      if (expiredBinders.count(var->getName()) > 0) {
+      auto *varDecl = declOf(var);
+      if (expiredBinders.count(varDecl) > 0) {
         std::ostringstream oss;
         oss << "Ownership error on line " << var->getLine() << ": '"
             << var->getName()
@@ -384,7 +406,7 @@ private:
                "used after its loop.";
         RuleToggles::reject("loop-binder", oss.str());
       }
-      if (ctx == Ctx::Taken && borrowedBinders.count(var->getName()) > 0) {
+      if (ctx == Ctx::Taken && borrowedBinders.count(varDecl) > 0) {
         std::ostringstream oss;
         oss << "Ownership error on line " << var->getLine() << ": '"
             << var->getName()
@@ -505,7 +527,7 @@ private:
     }
     // A borrowed loop binder is a borrow of the current element (D3-R18).
     if (auto *var = dynamic_cast<ASTVariableExpr *>(expr)) {
-      if (borrowedBinders.count(var->getName()) > 0) {
+      if (borrowedBinders.count(declOf(var)) > 0) {
         return {true, true, var->getLine(), var->getColumn(), repr(var), 0};
       }
       return {};
@@ -519,20 +541,6 @@ private:
         calleeVar != nullptr ? sym->getFunction(calleeVar->getName()) : nullptr;
     const auto *summary =
         calleeDecl != nullptr ? effects->get(calleeDecl) : nullptr;
-    if (calleeDecl == nullptr &&
-        OwnershipTypeRules::containsBorrow(types->getInferredType(call).get())) {
-      // A call through a function value (a lambda, say) has no summary to
-      // say which actual it returns. Its result can hold a borrow, so it may
-      // be any borrowed actual: take the first.
-      for (auto *actual : call->getActuals()) {
-        auto origin = borrowOrigin(actual);
-        if (origin.derived) {
-          origin.hop++;
-          return origin;
-        }
-      }
-      return {};
-    }
     if (summary == nullptr ||
         (summary->returnOrigin !=
              FunctionEffectSummaries::ReturnOrigin::FromFormal &&
@@ -683,9 +691,10 @@ private:
   void requireOn(ASTExpr *operand, ASTExpr *at, CopyRequirement kind,
                  unsigned reasons, const char *repair) {
     auto *var = dynamic_cast<ASTVariableExpr *>(operand);
-    auto *decl = var != nullptr
-                     ? sym->getLocal(var->getName(), current->getDecl())
-                     : nullptr;
+    // The declaration this use resolved to: a lambda parameter is not the
+    // enclosing function's formal of the same name, and is never decided by
+    // a call of that function.
+    auto *decl = var != nullptr ? declOf(var) : nullptr;
     auto formals = current->getFormals();
     for (std::size_t i = 0; i < formals.size(); ++i) {
       if (formals[i] == decl) {

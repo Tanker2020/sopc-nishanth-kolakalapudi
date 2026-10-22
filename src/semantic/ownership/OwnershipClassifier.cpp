@@ -2,6 +2,7 @@
 #include "../SemanticLogging.h"
 
 #include "InternalError.h"
+#include "OwnershipTypeRules.h"
 #include "ReferenceMode.h"
 #include "ReferenceType.h"
 #include "TopAlpha.h"
@@ -59,6 +60,17 @@ OwnershipClass OwnershipClassifier::classify(ASTDeclNode *node) const {
     return classifyType(types->getInferredType(node).get());
   }
   return OwnershipClass::Copy;
+}
+
+bool OwnershipClassifier::decidedByCalls(ASTDeclNode *decl,
+                                         ASTDeclNode *function) const {
+  if (types == nullptr || decl == nullptr || function == nullptr) {
+    return false; // LCOV_EXCL_LINE -- defensive
+  }
+  auto type = types->getInferredType(decl);
+  auto fnType = types->getInferredType(function);
+  return OwnershipTypeRules::classDependsOnInstantiation(type.get()) &&
+         OwnershipTypeRules::instantiableBy(type.get(), fnType.get());
 }
 
 OwnershipClass OwnershipClassifier::classifyValue(ASTExpr *expr) const {

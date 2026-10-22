@@ -182,6 +182,33 @@ void MoveAnalysis::analyzeLambda(ASTLambdaExpr *lambda) {
       state[param] = OwnershipState::Owned;
     }
   }
+  // A parameter whose type a call of the enclosing function still decides
+  // (a lambda made by a generic factory) may be an owner at some instance,
+  // and nothing judges that instance later: allow it one use, which is all
+  // an owner allows. Uses under `&` only borrow it.
+  struct Uses : public ASTVisitor {
+    SymbolTable *sym = nullptr;
+    std::map<ASTDeclNode *, int> counts;
+    bool visit(ASTBorrowExpr *) override { return false; }
+    void endVisit(ASTVariableExpr *element) override {
+      counts[sym->resolve(element)]++;
+    }
+  } uses;
+  uses.sym = sym;
+  lambda->getBody()->accept(&uses);
+  for (auto *param : lambda->getParams()) {
+    if (uses.counts[param] > 1 &&
+        classifier->decidedByCalls(param, currentFuncDecl)) {
+      std::ostringstream oss;
+      oss << "Ownership error on line " << lambda->getLine()
+          << ": lambda parameter '" << param->getName()
+          << "' has a generic type and is used more than once, so at an "
+             "owned argument the second use would be a use after move; use it "
+             "once, or borrow it";
+      RuleToggles::reject("use-after-move", oss.str());
+    }
+  }
+
   // The body is the lambda's result: an owned parameter it names is returned.
   auto *body = lambda->getBody();
   auto *bodyVar = dynamic_cast<ASTVariableExpr *>(body);

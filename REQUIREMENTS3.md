@@ -364,19 +364,21 @@ main() { var s, e, acc; s = [alloc 1, alloc 2]; acc = 0;
   for (e : &s) { acc = acc + readElem(e); } return acc; }
 ```
 
-**D3-R18.** A binder that is a borrow (D3-R16) may only be passed on as a call argument, like the binder of `case *e` in TOP. It may not be stored: not assigned, not placed in a literal or constructor, and not returned. A binder over Copy elements is an ordinary copy and may be kept. Passing a borrowed binder to a call that returns it, and storing the result, stores it too. A borrowed binder may not be used after its loop, since the element borrow ends with the loop. No borrow may be placed in a sequence literal: a sequence is heap storage, like a payload.
+**D3-R18.** A binder that is a borrow (D3-R16) may only be passed on as a call argument, like the binder of `case *e` in TOP. It may not be stored: not assigned, not placed in a literal or constructor, and not returned. A binder over Copy elements is an ordinary copy and may be kept. Passing a borrowed binder to a call that returns it, and storing the result, stores it too. A borrowed binder may not be used after its loop, since the element borrow ends with the loop; a lambda parameter of the same name is a different variable, and a branch in which an inner loop did not run leaves the outer binder valid. No borrow may be placed in a sequence literal: a sequence is heap storage, like a payload.
 
 **Tests** — `semantic/D3BorrowTest.cpp` · ✗ `D3-R18 a borrowed binder that is kept is rejected`
 
-|     | Case                         | Input                                                                                | Result                     |
-| --- | ---------------------------- | ------------------------------------------------------------------------------------ | -------------------------- |
-| ✓   | a borrowed binder passed on  | `s = [alloc 1, alloc 2]; for (e : &s) { acc = acc + readElem(e); }`                  | accepted                   |
-| ✓   | a Copy binder may be kept    | `s = [1, 2]; for (e : &s) { keep = e; }`                                             | accepted                   |
-| ✗   | stored in a variable         | `s = [alloc 1]; for (e : &s) { keep = e; }`                                          | stored binder              |
-| ✗   | placed in a literal          | `s = [alloc 1]; for (e : &s) { t = [e]; }`                                           | stored binder              |
-| ✗   | stored through a call        | `s = [alloc 1]; for (e : &s) { t = pass(e); }`                                       | borrow escape              |
-| ✗   | used after its loop          | `s = [alloc 1]; acc = 0; for (e : &s) { acc = acc + readElem(e); } n = readElem(e);` | binder used after its loop |
-| ✗   | a borrow placed in a literal | `p = alloc 1; s = [pass(&p)];`                                                       | borrow escape              |
+|     | Case                                             | Input                                                                                | Result                     |
+| --- | ------------------------------------------------ | ------------------------------------------------------------------------------------ | -------------------------- |
+| ✓   | a borrowed binder passed on                      | `s = [alloc 1, alloc 2]; for (e : &s) { acc = acc + readElem(e); }`                  | accepted                   |
+| ✓   | a Copy binder may be kept                        | `s = [1, 2]; for (e : &s) { keep = e; }`                                             | accepted                   |
+| ✓   | a lambda parameter named like an ended binder    | `s = [alloc 1]; for (e : &s) { n = 0; } g = (e) => e + 1; n = g(1);`                 | accepted                   |
+| ✓   | an outer binder on a path the inner loop skipped | `for (e : &s) { if (n > 0) { for (e : &t) { … } } else { n = n + readElem(e); } }`   | accepted                   |
+| ✗   | stored in a variable                             | `s = [alloc 1]; for (e : &s) { keep = e; }`                                          | stored binder              |
+| ✗   | placed in a literal                              | `s = [alloc 1]; for (e : &s) { t = [e]; }`                                           | stored binder              |
+| ✗   | stored through a call                            | `s = [alloc 1]; for (e : &s) { t = pass(e); }`                                       | borrow escape              |
+| ✗   | used after its loop                              | `s = [alloc 1]; acc = 0; for (e : &s) { acc = acc + readElem(e); } n = readElem(e);` | binder used after its loop |
+| ✗   | a borrow placed in a literal                     | `p = alloc 1; s = [pass(&p)];`                                                       | borrow escape              |
 
 
 ---
@@ -435,20 +437,21 @@ main() { var s; s = [alloc 1, alloc 2]; return firstOwn(&s) - 1; }
 | ✗   | used after it was passed                       | `s = [1, 2]; n = size(s); x = s[0];`    | use after move                                                                                  |
 | ✗   | passed twice                                   | `s = [1, 2]; n = size(s); n = size(s);` | use after move                                                                                  |
 
-**D3-R22.** A callee that receives a sequence by value must be able to release its elements. A callee whose formal has type `Seq(α)` does not know its element type, so its single destroy can release only the sequence. Passing it a sequence whose elements are Own, including a sequence of sequences, would leak them and is rejected at the call. Either repair is accepted: lend the sequence (`&s`), or have the callee return it, which makes the caller its owner again. A callee whose formal fixes an owned element type knows what to release and may take the sequence. Placing a generic formal in a literal hands it to the sequence, so a later use is a reuse; it disposes of the formal only if the literal is returned.
+**D3-R22.** A callee that receives a sequence by value must be able to release its elements. A callee whose formal has type `Seq(α)` does not know its element type, so its single destroy can release only the sequence. Passing it a sequence whose elements are Own, including a sequence of sequences, would leak them and is rejected at the call. Either repair is accepted: lend the sequence (`&s`), or have the callee return it, which makes the caller its owner again. A callee whose formal fixes an owned element type knows what to release and may take the sequence. Placing a generic formal in a literal hands it to the sequence, so a later use is a reuse; it disposes of the formal only if the literal, or a local holding it, is returned.
 
 **Tests** — `semantic/D3OwnershipTest.cpp` · ✗ `D3-R22 a sequence of owners passed to a generic callee is rejected`
 
-|     | Case                                                | Input                                                                 | Result                                            |
-| --- | --------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------- |
-| ✓   | a sequence of Copy elements to a generic callee     | `s = [1, 2]; n = size(s);`                                            | accepted                                          |
-| ✓   | a sequence of owners lent instead                   | `s = [alloc 1, alloc 2]; n = len2(&s);`                               | accepted; `main : 1 destroy`                      |
-| ✓   | a sequence of owners handed back                    | `s = [alloc 1, alloc 2]; t = pass(s); n = #t;`                        | accepted; `pass : 0 destroys`, `main : 1 destroy` |
-| ✓   | a callee that knows its elements own                | `s = [alloc 1, alloc 2]; n = firstOf(s);`                             | accepted; `firstOf : 1 destroy`                   |
-| ✓   | a generic callee returns the literal it built       | `wrap(q) { return [q]; }` and `s = wrap(alloc 1); n = #s;`            | accepted                                          |
-| ✗   | owned elements                                      | `s = [alloc 1, alloc 2]; n = size(s);`                                | owned by value                                    |
-| ✗   | nested sequences                                    | `t = [[1, 2], [3]]; n = size(t);`                                     | owned by value                                    |
-| ✗   | a generic callee reuses what it placed in a literal | `box(q) { var s; s = [q]; return q; }` and `p = alloc 1; r = box(p);` | generic formal reused                             |
+|     | Case                                                 | Input                                                                 | Result                                            |
+| --- | ---------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------- |
+| ✓   | a sequence of Copy elements to a generic callee      | `s = [1, 2]; n = size(s);`                                            | accepted                                          |
+| ✓   | a sequence of owners lent instead                    | `s = [alloc 1, alloc 2]; n = len2(&s);`                               | accepted; `main : 1 destroy`                      |
+| ✓   | a sequence of owners handed back                     | `s = [alloc 1, alloc 2]; t = pass(s); n = #t;`                        | accepted; `pass : 0 destroys`, `main : 1 destroy` |
+| ✓   | a callee that knows its elements own                 | `s = [alloc 1, alloc 2]; n = firstOf(s);`                             | accepted; `firstOf : 1 destroy`                   |
+| ✓   | a generic callee returns the literal it built        | `wrap(q) { return [q]; }` and `s = wrap(alloc 1); n = #s;`            | accepted                                          |
+| ✓   | a generic callee returns a local holding its literal | `box(q) { var s; s = [q]; return s; }` and `p = alloc 1; s = box(p);` | accepted                                          |
+| ✗   | owned elements                                       | `s = [alloc 1, alloc 2]; n = size(s);`                                | owned by value                                    |
+| ✗   | nested sequences                                     | `t = [[1, 2], [3]]; n = size(t);`                                     | owned by value                                    |
+| ✗   | a generic callee reuses what it placed in a literal  | `box(q) { var s; s = [q]; return q; }` and `p = alloc 1; r = box(p);` | generic formal reused                             |
 
 
 ---
@@ -511,7 +514,7 @@ main() { var g, i, acc; acc = 0;
 
 ## Ownership
 
-**D3-R27.** A lambda value is Copy: it owns nothing, so assigning or passing it moves nothing. Its parameters are classified like a function's formals. Passing an owner to a lambda moves it to the lambda, which releases it when it returns unless it returns it. A lambda's body is checked on its own, as a function's is: an owned parameter may be moved at most once, a lambda that returns its borrowed argument returns a borrow, and a lambda parameter that shadows a formal of the enclosing function is not that formal.
+**D3-R27.** A lambda value is Copy: it owns nothing, so assigning or passing it moves nothing. Its parameters are classified like a function's formals. Passing an owner to a lambda moves it to the lambda, which releases it when it returns unless it returns it. A lambda's body is checked on its own, as a function's is: an owned parameter may be moved at most once, a lambda may not return a borrow, as a function may not, and a lambda parameter that shadows a formal of the enclosing function is not that formal. A parameter whose type is still generic where the lambda is made (a lambda returned by a generic factory) may be an owner at some call that nothing judges later, so the body may use it at most once.
 
 **Tests** — `semantic/D3LambdaTest.cpp` · ✗ `D3-R27 a sequence used after a lambda took it is rejected`
 
@@ -519,25 +522,30 @@ main() { var g, i, acc; acc = 0;
 | --- | -------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------- |
 | ✓   | a lambda value is Copy                             | `g = (x) => x + 1; h = g; n = g(1) + h(2);`                                         | accepted; `local main.g : Copy` |
 | ✓   | a lambda takes an owned argument                   | `g = (q) => #q; s = [1, 2]; n = g(s);`                                              | accepted; `main : 0 destroys`   |
+| ✓   | a generic lambda parameter used once               | `make() { return (x) => [x]; }` and `g = make(); s = g(alloc 1); n = #s;`           | accepted                        |
 | ✗   | used after the call                                | `g = (q) => #q; s = [1, 2]; n = g(s); x = s[0];`                                    | use after move                  |
 | ✗   | passed twice                                       | `g = (q) => #q; s = [1, 2]; n = g(s); n = g(s);`                                    | use after move                  |
 | ✗   | an owned parameter used twice                      | `g = (q) => [q, q]; p = alloc 1; s = g(p);`                                         | moved twice                     |
-| ✗   | its borrowed argument kept                         | `deref(p) { return *p; }` and `p = alloc 1; g = (x) => x; r = g(&p); n = deref(p);` | borrow escape                   |
+| ✗   | its borrowed argument kept                         | `deref(p) { return *p; }` and `p = alloc 1; g = (x) => x; r = g(&p); n = deref(p);` | returns a borrow                |
 | ✗   | a shadowing parameter does not dispose of a formal | `ignore(p) { return (p) => pass(p); }` and `p = alloc 1; g = ignore(p);`            | generic formal not disposed of  |
+| ✗   | a generic lambda parameter used twice              | `make() { return (x) => [x, x]; }` and `g = make(); p = alloc 1; s = g(p);`         | generic parameter reused        |
+| ✗   | its borrowed argument kept through apply           | `deref(p) { return *p; }` and `g = (x) => x; r = apply(g, &p); n = deref(p);`       | returns a borrow                |
 
-**D3-R28.** A lambda may capture a name of its enclosing function only if the captured value is Copy and contains no borrow. A lambda value is Copy and may be stored, copied, and called after the function that made it has moved or released an owner, so it cannot hold an owner or a borrow. A captured value is copied into the lambda when the lambda expression is evaluated, so the lambda never reads a local of a function that has already returned. A name that is captured is still an ordinary local of its function and may be reassigned afterwards; the lambda keeps the copy it took. A capture of a generic formal is judged at each call: the actual must be Copy and hold no borrow.
+**D3-R28.** A lambda may capture a name of its enclosing function only if the captured value is Copy and contains no borrow. A lambda value is Copy and may be stored, copied, and called after the function that made it has moved or released an owner, so it cannot hold an owner or a borrow. A captured value is copied into the lambda when the lambda expression is evaluated, so the lambda never reads a local of a function that has already returned. A name that is captured is still an ordinary local of its function and may be reassigned afterwards; the lambda keeps the copy it took. A capture of a generic formal is judged at each call: the actual must be Copy and hold no borrow. A capture of an enclosing lambda's generic parameter has no call to judge it and is rejected.
 
 **Tests** — `semantic/D3LambdaTest.cpp` · ✗ `D3-R28 a lambda that captures an owner or a borrow is rejected`
 
-|     | Case                              | Input                                                           | Result               |
-| --- | --------------------------------- | --------------------------------------------------------------- | -------------------- |
-| ✓   | a lambda captures a Copy local    | `t = 1; g = (x) => x + t; n = g(1);`                            | accepted             |
-| ✓   |                                   | `s = [1, 2]; n = #s; g = (x) => x + n; m = g(1);`               | accepted             |
-| ✓   | a generic capture of a Copy value | `make(x) { return (y) => x + y; }` and `g = make(5); n = g(1);` | accepted             |
-| ✗   | an owned sequence                 | `s = [1, 2]; g = (x) => x + #s;`                                | owned capture of `s` |
-| ✗   | an owning reference               | `p = alloc 1; g = (x) => x + *p;`                               | owned capture of `p` |
-| ✗   | a borrowed binder                 | `s = [alloc 1]; for (e : &s) { g = (x) => x + readElem(e); }`   | owned capture of `e` |
-| ✗   | a generic capture of a borrow     | `make(x) { return (y) => x; }` and `p = alloc 1; g = make(&p);` | owned capture        |
+|     | Case                                                 | Input                                                                                | Result               |
+| --- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------- |
+| ✓   | a lambda captures a Copy local                       | `t = 1; g = (x) => x + t; n = g(1);`                                                 | accepted             |
+| ✓   |                                                      | `s = [1, 2]; n = #s; g = (x) => x + n; m = g(1);`                                    | accepted             |
+| ✓   | a generic capture of a Copy value                    | `make(x) { return (y) => x + y; }` and `g = make(5); n = g(1);`                      | accepted             |
+| ✓   | curried lambdas capture Copy values                  | `make(p) { return (a) => (b) => a + b + p; }` and `g = make(1); h = g(2); n = h(3);` | accepted             |
+| ✗   | an owned sequence                                    | `s = [1, 2]; g = (x) => x + #s;`                                                     | owned capture of `s` |
+| ✗   | an owning reference                                  | `p = alloc 1; g = (x) => x + *p;`                                                    | owned capture of `p` |
+| ✗   | a borrowed binder                                    | `s = [alloc 1]; for (e : &s) { g = (x) => x + readElem(e); }`                        | owned capture of `e` |
+| ✗   | a generic capture of a borrow                        | `make(x) { return (y) => x; }` and `p = alloc 1; g = make(&p);`                      | owned capture        |
+| ✗   | a capture of an enclosing lambda's generic parameter | `make(p) { return (p) => (x) => p; }` and `g = make(0); p = alloc 1; h = g(p);`      | owned capture        |
 
 ## Non-goals (deferred to later phases)
 
@@ -630,26 +638,27 @@ main() {
 
 Each invariant SOP's semantics guarantees, and the pass that enforces it. **Changed** says whether this deliverable modifies that pass. An unchanged pass enforces a new construct's invariant because the invariant is stated over something the pass already understands: an Own variable, a call, a type, or a name.
 
-| Invariant                                                                              | Enforced by                                                                                                                                        | Changed                                                        | Requirements                       |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------- |
-| Every name resolves to one declaration in scope                                        | symbol table (`LocalNameCollector`)                                                                                                                | no                                                             | R29                                |
-| Every expression has one type; operands have the types their operators need            | type inference: the `Seq` type and new constraint rules; unchanged unifier                                                                         | rules and one type                                             | R1, R6, R9, R11, R13, R15, R23–R26 |
-| Every sequence value's element type is decided                                         | ownership type rules (`checkEmptyLiterals`), right after inference                                                                                 | yes                                                            | R2                                 |
-| A loop binder is the element or a borrow of it, by the element's class                 | type inference: binder decision after each function's round; a generic binder kept by value judged at each call (borrow checker, effect summaries) | yes                                                            | R16                                |
-| Every loop is a cycle in the control-flow graph                                        | CFG builder                                                                                                                                        | yes                                                            | R30                                |
-| Every sequence is an owner                                                             | ownership classifier                                                                                                                               | yes                                                            | R3                                 |
-| No owner is used after it moved, assigned over while live, or left differing at a join | move analysis (each lambda body checked on its own); call effects from the effect summaries                                                        | yes (literal elements move; lambda bodies analysed separately) | R4, R12, R21, R27                  |
-| A loop iteration leaves every owner as it found it                                     | move analysis: loop invariant, extended to `for`                                                                                                   | yes                                                            | R14                                |
-| A borrowed owner outlives its borrow (call or loop)                                    | move analysis: held borrows, loop borrows, `&s[i]` borrows `s`                                                                                     | yes                                                            | R8, R17                            |
-| A borrow appears only as a call argument or a `for` iterable                           | borrow checker (`check`, `checkPositions`)                                                                                                         | yes                                                            | R17                                |
-| No owner is taken out of a sequence or a borrow by value                               | borrow checker (`checkPositions`); effect summaries judge a generic element at each call                                                           | yes                                                            | R7, R20                            |
-| A borrowed binder is never stored                                                      | borrow checker (`checkPositions`): not stored, not returned through a call, not used after its loop                                                | yes                                                            | R18                                |
-| No slice duplicates an owner                                                           | borrow checker (`checkPositions`); effect summaries for a generic element                                                                          | yes                                                            | R10                                |
-| A lambda holds no owner and no borrow                                                  | ownership type rules (`checkCaptures`); a generic capture judged at each call (effect summaries)                                                   | yes                                                            | R28                                |
-| Every callee that receives an owner can release all of it                              | effect summaries: per-call requirement; the body walk treats `for` as a loop and a literal as a hand-off, and stops at lambda bodies               | yes                                                            | R22                                |
-| A call through a function value consumes what its targets consume                      | effect summaries: call effects (a call with no named target reaches a lambda, which takes every owned actual)                                      | yes                                                            | R27, R31                           |
-| Every named owner is released exactly once, where it goes out of scope                 | move analysis (plan) + destruction pass                                                                                                            | move analysis only                                             | R5, R12                            |
-| A recursive function type never reaches the ownership analyses                         | ownership type rules                                                                                                                               | no                                                             | —                                  |
+| Invariant                                                                              | Enforced by                                                                                                                                                                                    | Changed                                                        | Requirements                       |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------- |
+| Every name resolves to one declaration in scope                                        | symbol table (`LocalNameCollector`)                                                                                                                                                            | no                                                             | R29                                |
+| Every expression has one type; operands have the types their operators need            | type inference: the `Seq` type and new constraint rules; unchanged unifier                                                                                                                     | rules and one type                                             | R1, R6, R9, R11, R13, R15, R23–R26 |
+| Every sequence value's element type is decided                                         | ownership type rules (`checkEmptyLiterals`), right after inference                                                                                                                             | yes                                                            | R2                                 |
+| A loop binder is the element or a borrow of it, by the element's class                 | type inference: binder decision after each function's round; a generic binder kept by value judged at each call (borrow checker, effect summaries)                                             | yes                                                            | R16                                |
+| Every loop is a cycle in the control-flow graph                                        | CFG builder                                                                                                                                                                                    | yes                                                            | R30                                |
+| Every sequence is an owner                                                             | ownership classifier                                                                                                                                                                           | yes                                                            | R3                                 |
+| No owner is used after it moved, assigned over while live, or left differing at a join | move analysis (each lambda body checked on its own; a generic lambda parameter used at most once); call effects from the effect summaries                                                      | yes (literal elements move; lambda bodies analysed separately) | R4, R12, R21, R27                  |
+| A loop iteration leaves every owner as it found it                                     | move analysis: loop invariant, extended to `for`                                                                                                                                               | yes                                                            | R14                                |
+| A borrowed owner outlives its borrow (call or loop)                                    | move analysis: held borrows, loop borrows, `&s[i]` borrows `s`                                                                                                                                 | yes                                                            | R8, R17                            |
+| A borrow appears only as a call argument or a `for` iterable                           | borrow checker (`check`, `checkPositions`)                                                                                                                                                     | yes                                                            | R17                                |
+| No owner is taken out of a sequence or a borrow by value                               | borrow checker (`checkPositions`); effect summaries judge a generic element at each call                                                                                                       | yes                                                            | R7, R20                            |
+| A borrowed binder is never stored                                                      | borrow checker (`checkPositions`): not stored, not returned through a call, not used after its loop                                                                                            | yes                                                            | R18                                |
+| No slice duplicates an owner                                                           | borrow checker (`checkPositions`); effect summaries for a generic element                                                                                                                      | yes                                                            | R10                                |
+| A lambda holds no owner and no borrow                                                  | ownership type rules (`checkCaptures`); a generic capture judged at each call (effect summaries)                                                                                               | yes                                                            | R28                                |
+| No function or lambda returns a borrow                                                 | ownership type rules (`checkBorrowComponents`), extended to lambda results                                                                                                                     | yes                                                            | R27                                |
+| Every callee that receives an owner can release all of it                              | effect summaries: per-call requirement; the body walk treats `for` as a loop and a literal as a hand-off (disposed of when it, or a local holding it, is returned), and stops at lambda bodies | yes                                                            | R22                                |
+| A call through a function value consumes what its targets consume                      | effect summaries: call effects (a call with no named target reaches a lambda, which takes every owned actual)                                                                                  | yes                                                            | R27, R31                           |
+| Every named owner is released exactly once, where it goes out of scope                 | move analysis (plan) + destruction pass                                                                                                                                                        | move analysis only                                             | R5, R12                            |
+| A recursive function type never reaches the ownership analyses                         | ownership type rules                                                                                                                                                                           | no                                                             | —                                  |
 
 
 ---
@@ -679,17 +688,17 @@ One row per requirement: where its tests live, how many positive tests it has, a
 | D3-R15 | Sequence `for` · Types                          | `semantic/D3TypesTest.cpp`     | 2       | 2       |
 | D3-R16 | Sequence `for` · Types                          | `semantic/D3TypesTest.cpp`     | 3       | 4       |
 | D3-R17 | Sequence `for` · Borrows                        | `semantic/D3BorrowTest.cpp`    | 2       | 2       |
-| D3-R18 | Sequence `for` · Borrows                        | `semantic/D3BorrowTest.cpp`    | 2       | 5       |
+| D3-R18 | Sequence `for` · Borrows                        | `semantic/D3BorrowTest.cpp`    | 4       | 5       |
 | D3-R19 | Reading through a borrowed sequence · Borrows   | `semantic/D3BorrowTest.cpp`    | 1       | 2       |
 | D3-R20 | Reading through a borrowed sequence · Ownership | `semantic/D3BorrowTest.cpp`    | 1       | 2       |
 | D3-R21 | Passing a sequence · Ownership                  | `semantic/D3OwnershipTest.cpp` | 2       | 2       |
-| D3-R22 | Passing a sequence · Ownership                  | `semantic/D3OwnershipTest.cpp` | 5       | 3       |
+| D3-R22 | Passing a sequence · Ownership                  | `semantic/D3OwnershipTest.cpp` | 6       | 3       |
 | D3-R23 | Lambda · Types                                  | `semantic/D3LambdaTest.cpp`    | 1       | 2       |
 | D3-R24 | Lambda · Types                                  | `semantic/D3LambdaTest.cpp`    | 2       | 2       |
 | D3-R25 | Lambda · Types                                  | `semantic/D3LambdaTest.cpp`    | 2       | 2       |
 | D3-R26 | Lambda · Types                                  | `semantic/D3LambdaTest.cpp`    | 2       | 2       |
-| D3-R27 | Lambda · Ownership                              | `semantic/D3LambdaTest.cpp`    | 2       | 5       |
-| D3-R28 | Lambda · Ownership                              | `semantic/D3LambdaTest.cpp`    | 2       | 4       |
+| D3-R27 | Lambda · Ownership                              | `semantic/D3LambdaTest.cpp`    | 3       | 7       |
+| D3-R28 | Lambda · Ownership                              | `semantic/D3LambdaTest.cpp`    | 3       | 5       |
 | D3-R29 | Lambda · Non-goals                              | `semantic/D3LambdaTest.cpp`    | 1       | 2       |
 | D3-R30 | Across constructs · Control flow                | `semantic/D3AcrossTest.cpp`    | 2       | 2       |
 | D3-R31 | Across constructs · Ownership                   | `semantic/D3AcrossTest.cpp`    | 1       | 2       |

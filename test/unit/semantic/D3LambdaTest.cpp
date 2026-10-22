@@ -149,6 +149,12 @@ TEST_CASE("SOP Semantics: D3-R27 a lambda takes an owned argument",
                ContainsSubstring("main : 0 destroys"));
 }
 
+TEST_CASE("SOP Semantics: D3-R27 a generic lambda parameter used once",
+          "[SOP Semantics][D3-R27][pos]") {
+  accepted(program("make() { return (x) => [x]; }\n",
+                   "g = make(); s = g(alloc 1); n = #s;"));
+}
+
 TEST_CASE("SOP Semantics: D3-R27 a sequence used after a lambda took it is "
           "rejected",
           "[SOP Semantics][D3-R27][neg]") {
@@ -167,12 +173,23 @@ TEST_CASE("SOP Semantics: D3-R27 a sequence used after a lambda took it is "
   SECTION("its borrowed argument kept") {
     rejected(program("deref(p) { return *p; }\n",
                        "p = alloc 1; g = (x) => x; r = g(&p); n = deref(p);"),
-               "escapes into assignment");
+               "returns a borrow");
   }
   SECTION("a shadowing parameter does not dispose of a formal") {
     rejected(program(PASS + "ignore(p) { return (p) => pass(p); }\n",
                        "p = alloc 1; g = ignore(p);"),
                "neither returns it nor passes it on");
+  }
+  SECTION("a generic lambda parameter used twice") {
+    rejected(program("make() { return (x) => [x, x]; }\n",
+                       "g = make(); p = alloc 1; s = g(p);"),
+               "is used more than once");
+  }
+  SECTION("its borrowed argument kept through apply") {
+    rejected(program(APPLY + "deref(p) { return *p; }\n",
+                       "p = alloc 1; g = (x) => x; r = apply(g, &p); "
+                       "n = deref(p);"),
+               "returns a borrow");
   }
 }
 
@@ -189,6 +206,12 @@ TEST_CASE("SOP Semantics: D3-R28 a lambda captures a Copy local",
 TEST_CASE("SOP Semantics: D3-R28 a generic capture of a Copy value",
           "[SOP Semantics][D3-R28][pos]") {
   accepted(program("make(x) { return (y) => x + y; }\n", "g = make(5); n = g(1);"));
+}
+
+TEST_CASE("SOP Semantics: D3-R28 curried lambdas capture Copy values",
+          "[SOP Semantics][D3-R28][pos]") {
+  accepted(program("make(p) { return (a) => (b) => a + b + p; }\n",
+                   "g = make(1); h = g(2); n = h(3);"));
 }
 
 TEST_CASE("SOP Semantics: D3-R28 a lambda that captures an owner or a borrow "
@@ -210,6 +233,11 @@ TEST_CASE("SOP Semantics: D3-R28 a lambda that captures an owner or a borrow "
   SECTION("a generic capture of a borrow") {
     rejected(program("make(x) { return (y) => x; }\n", "p = alloc 1; g = make(&p);"),
                "which a lambda captures");
+  }
+  SECTION("a capture of an enclosing lambda's generic parameter") {
+    rejected(program("make(p) { return (p) => (x) => p; }\n",
+                       "g = make(0); p = alloc 1; h = g(p);"),
+               "capture a formal parameter directly");
   }
 }
 

@@ -299,6 +299,12 @@ TEST_CASE("SOP Semantics: D3-R22 a generic callee returns the literal it built",
   accepted(program("wrap(q) { return [q]; }\n", "s = wrap(alloc 1); n = #s;"));
 }
 
+TEST_CASE("SOP Semantics: D3-R22 a generic callee returns a local holding its literal",
+          "[SOP Semantics][D3-R22][pos]") {
+  accepted(program("box(q) { var s; s = [q]; return s; }\n",
+                   "p = alloc 1; s = box(p);"));
+}
+
 TEST_CASE("SOP Semantics: D3-R22 a sequence of owners passed to a generic "
           "callee is rejected",
           "[SOP Semantics][D3-R22][neg]") {

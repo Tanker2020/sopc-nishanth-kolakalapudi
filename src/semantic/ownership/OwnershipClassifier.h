@@ -70,6 +70,11 @@ public:
    */
   static OwnershipClass classifyType(const TopType *type);
 
+  /*! \brief True if \p decl's class is still open and a call of \p function
+   *  decides it: its type is a variable (or a reference of unknown mode) that
+   *  occurs in the function's type. */
+  bool decidedByCalls(ASTDeclNode *decl, ASTDeclNode *function) const;
+
   /*! \brief classifyType(type) == Own, in the shape TypeInference::run takes. */
   static bool isOwnType(const TopType *type) {
     return classifyType(type) == OwnershipClass::Own;

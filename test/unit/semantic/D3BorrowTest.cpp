@@ -99,6 +99,20 @@ TEST_CASE("SOP Semantics: D3-R18 a Copy binder may be kept",
   accepted(program("s = [1, 2]; for (e : &s) { keep = e; }"));
 }
 
+TEST_CASE("SOP Semantics: D3-R18 a lambda parameter named like an ended binder",
+          "[SOP Semantics][D3-R18][pos]") {
+  accepted(program("s = [alloc 1]; for (e : &s) { n = 0; } "
+                   "g = (e) => e + 1; n = g(1);"));
+}
+
+TEST_CASE("SOP Semantics: D3-R18 an outer binder on a path the inner loop skipped",
+          "[SOP Semantics][D3-R18][pos]") {
+  accepted(program(READ_ELEM, "s = [alloc 1]; t = [alloc 2]; n = 0; "
+                              "for (e : &s) { if (n > 0) { for (e : &t) { "
+                              "n = n + readElem(e); } } else { "
+                              "n = n + readElem(e); } }"));
+}
+
 TEST_CASE("SOP Semantics: D3-R18 a borrowed binder that is kept is rejected",
           "[SOP Semantics][D3-R18][neg]") {
   SECTION("stored in a variable") {
