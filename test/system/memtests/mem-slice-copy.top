@@ -1,0 +1,8 @@
+// mem-slice-copy: a slice is a new block with its own owner; both are released (D4-R11, D4-R24)
+main() { var s, u, v;
+  s = [1, 2, 3];
+  u = s[:];
+  v = s[1:1];
+  if (#s + #u != 6) error 1;
+  if (#v != 0) error 2;
+  return 0; }

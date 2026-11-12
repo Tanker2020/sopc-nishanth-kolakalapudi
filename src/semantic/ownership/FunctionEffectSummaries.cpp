@@ -134,6 +134,7 @@ struct OriginState {
   /* Formals whose referent (`*p`) is an operand of == or !=: the value
    * behind the actual must be Copy, as for a move out of a borrow. */
   std::set<int> comparedReferent;
+  std::set<int> comparedElement; // `(*p)[i] == ...` on a formal p (D4)
   std::vector<std::pair<ASTBinaryExpr *, ASTExpr *>> comparedUntracked;
   /* Locals holding a literal built from formals (`s = [q]`): returning the
    * local returns those formals, so it disposes of them. */
@@ -235,6 +236,21 @@ void noteForwards(ASTNode *node, OriginState &state,
             continue;
           }
         }
+        // `(*p)[i]` on a formal p: an element of the sequence behind p is
+        // compared. Judged at each call like `*p` (the elements of p's
+        // actual must be Copy), so the PDF's generic sEq is accepted for
+        // Seq(int) and rejected for owned elements (found in Deliverable 4).
+        if (auto *index = dynamic_cast<ASTIndexExpr *>(operand)) {
+          if (auto *deref = dynamic_cast<ASTDeRefExpr *>(index->getBase())) {
+            auto inner =
+                originForExpr(deref->getPtr(), state, sym, functionDecl);
+            if (inner.origin ==
+                FunctionEffectSummaries::ReturnOrigin::FromFormal) {
+              state.comparedElement.insert(inner.formalIndex);
+              continue;
+            }
+          }
+        }
         state.comparedUntracked.push_back({cmp, operand});
       }
     }
@@ -322,6 +338,9 @@ OriginState joinStates(const OriginState &left, const OriginState &right) {
   joined.comparedReferent = left.comparedReferent;
   joined.comparedReferent.insert(right.comparedReferent.begin(),
                                  right.comparedReferent.end());
+  joined.comparedElement = left.comparedElement;
+  joined.comparedElement.insert(right.comparedElement.begin(),
+                                right.comparedElement.end());
   // A local holds a literal of formals after the join only if it does, the
   // same one, on both paths.
   for (const auto &[decl, formals] : left.literalFormalsOf) {
@@ -330,10 +349,18 @@ OriginState joinStates(const OriginState &left, const OriginState &right) {
       joined.literalFormalsOf[decl] = formals;
     }
   }
+  // Both paths start from the same list, so a plain concatenation would
+  // double it at every if (2^n entries after n ifs, found in Deliverable 4
+  // when a self-test with ~20 ifs took minutes to compile). Keep each
+  // comparison once: the union of the two paths.
   joined.comparedUntracked = left.comparedUntracked;
-  joined.comparedUntracked.insert(joined.comparedUntracked.end(),
-                                  right.comparedUntracked.begin(),
-                                  right.comparedUntracked.end());
+  for (const auto &entry : right.comparedUntracked) {
+    if (std::find(joined.comparedUntracked.begin(),
+                  joined.comparedUntracked.end(),
+                  entry) == joined.comparedUntracked.end()) {
+      joined.comparedUntracked.push_back(entry);
+    }
+  }
   return joined;
 }
 
@@ -471,6 +498,7 @@ struct BodyFacts {
   std::set<int> reused;
   std::set<int> compared;
   std::set<int> comparedReferent;
+  std::set<int> comparedElement; // `(*p)[i] == ...` on a formal p (D4)
   std::vector<std::pair<ASTBinaryExpr *, ASTExpr *>> comparedUntracked;
   std::vector<ForwardRecord> log;
 };
@@ -515,6 +543,7 @@ BodyFacts analyzeBody(ASTFunction *f, SymbolTable *sym) {
   facts.reused = state.reused;
   facts.compared = state.compared;
   facts.comparedReferent = state.comparedReferent;
+  facts.comparedElement = state.comparedElement;
   facts.comparedUntracked = state.comparedUntracked;
   return facts;
 }
@@ -648,6 +677,26 @@ FunctionEffectSummaries::build(ASTProgram *ast, SymbolTable *sym,
       summary.formalRequirement[i] = joinRequirement(
           summary.formalRequirement[i], CopyRequirement::Referent);
       summary.formalRequirementReasons[i] |= Compared;
+    }
+
+    // `(*p)[i] == ...` on a formal p: the elements behind p must be Copy,
+    // judged at each call (the element reasons make the judge look inside
+    // the sequence). Recorded only while the element's class is unknown.
+    for (int i : facts.comparedElement) {
+      if (i < 0 || static_cast<std::size_t>(i) >= summary.formalModes.size()) {
+        continue; // LCOV_EXCL_LINE
+      }
+      auto formalType = types->getInferredType(f->getFormals()[i]);
+      auto *ref = dynamic_cast<ReferenceType *>(formalType.get());
+      auto *seq = ref ? dynamic_cast<TopSeq *>(ref->getReferencedType().get())
+                      : nullptr;
+      if (seq == nullptr || !OwnershipTypeRules::classDependsOnInstantiation(
+                                seq->getElementType().get())) {
+        continue;
+      }
+      summary.formalRequirement[i] = joinRequirement(
+          summary.formalRequirement[i], CopyRequirement::Referent);
+      summary.formalRequirementReasons[i] |= Compared | ReadsElementThroughBorrow;
     }
 
     // A compared operand of variable type with no formal behind it (a result

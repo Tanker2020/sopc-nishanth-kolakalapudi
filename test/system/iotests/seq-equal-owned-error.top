@@ -1,0 +1,8 @@
+// seq-equal-owned-error: the generic sEq compares elements with ==, judged at each call, so a call on owned elements is rejected (D4 fix to the compare summary)
+sEq(p, q) { var eq, i;
+  eq = #*p == #*q;
+  if (eq) { for (i : 0 .. #*p) { if (eq) { eq = (*p)[i] == (*q)[i]; } } }
+  return eq; }
+main() { var s, u;
+  s = [alloc 1];  u = [alloc 1];
+  return sEq(&s, &u); }

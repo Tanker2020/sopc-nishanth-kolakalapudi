@@ -1,0 +1,5 @@
+// mem-return-order: a function's owners are released after its return value is computed (D4-R25)
+f() { var s; s = [1, 2, 3]; return s[0] + #s; }
+main() {
+  if (f() != 4) error 1;
+  return 0; }

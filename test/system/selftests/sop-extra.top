@@ -1,0 +1,17 @@
+// sop-extra: unnamed bases, mixed function values in one literal, evaluation order of an unnamed slice base (D4-R8, D4-R9, D4-R21)
+addone(x) { return x + 1; }
+mk() { return [4, 5, 6]; }
+tick(p, v) { *p = *p * 10 + v; return v; }
+k(p) { var z; z = tick(p, 7); return [10, 11, 12, 13]; }
+main() { var fs, n, x, c, t;
+  fs = [(x) => x * 2, addone];
+  n = fs[0](5) + fs[1](5);
+  if (n != 16) error 1;
+  x = mk()[1] + mk()[1];
+  if (x != 10) error 2;
+  c = 0;
+  t = k(&c)[tick(&c, 1):tick(&c, 3)];
+  if (c != 713) error 3;
+  if (#t != 2) error 4;
+  if (t[0] != 11) error 5;
+  return 0; }

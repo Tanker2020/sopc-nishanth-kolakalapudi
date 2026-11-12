@@ -1,0 +1,10 @@
+// mem-owning-elements: a sequence of owners releases each element, then its block (D4-R2, D4-R19, D4-R24)
+mk(n) { return [alloc n, alloc n + 1]; }
+rd(p) { return **p; }
+main() { var s, t, e, acc;
+  s = mk(1);
+  t = s;
+  acc = 0;
+  for (e : &t) { acc = acc + rd(e); }
+  if (acc + #t != 5) error 1;
+  return 0; }

@@ -1,0 +1,10 @@
+// mem-moved: a moved sequence is released once, by its last owner (D4-R24)
+size(q) { return #q; }
+main() { var s, t, u, n;
+  s = [1, 2, 3];
+  t = s;
+  u = [4, 5];
+  n = size(u);
+  if (#t != 3) error 1;
+  if (n != 2) error 2;
+  return 0; }

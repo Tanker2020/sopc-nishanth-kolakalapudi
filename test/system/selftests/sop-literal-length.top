@@ -1,0 +1,41 @@
+// sop-literal-length.top: sequence literals, empty sequence, length of named and unnamed sequences, owned elements (D4-R1, D4-R2, D4-R3, D4-R4)
+mk() { return [4, 5, 6]; }
+rd(p) { return **p; }
+first(q) { return (*q)[0] + 0; }
+named() { var s, n, z;
+  s = [10, 20, 30];
+  if (#s != 3) error 1;
+  if (s[0] != 10) error 2;
+  if (s[1] != 20) error 3;
+  if (s[2] != 30) error 4;
+  n = [s[2], s[1] + 1, #s * 2];
+  if (n[0] != 30) error 12;
+  if (n[1] != 21) error 13;
+  if (n[2] != 6) error 14;
+  return 0; }
+empty() { var e, z;
+  e = [];
+  if (#e != 0) error 5;
+  if (#e + 1 != 1) error 6;
+  if (#e > 0) { z = first(&e); }
+  return 0; }
+unnamed() {
+  if (#[7] != 1) error 7;
+  if (#[1, 2, 3, 4, 5] != 5) error 8;
+  if (#mk() != 3) error 9;
+  if (#[mk()[0], mk()[2]] != 2) error 10;
+  if (#[[1, 2], [3]] != 2) error 11;
+  return 0; }
+owned() { var o;
+  o = [alloc 1, alloc 2, alloc 3];
+  if (#o != 3) error 15;
+  if (rd(&o[0]) != 1) error 16;
+  if (rd(&o[2]) != 3) error 17;
+  if (#[alloc 5] != 1) error 18;
+  return 0; }
+main() { var z;
+  z = named();
+  z = empty();
+  z = unnamed();
+  z = owned();
+  return 0; }

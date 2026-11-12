@@ -1,0 +1,7 @@
+// sopslice: the low bound of a slice, read from argv, is checked at run time (D4-R9, D4-R10, D4-R11)
+main(lo) { var s, u;
+  s = [1, 2, 3];
+  output 1;
+  u = s[lo:2];
+  output #u;
+  return 0; }

@@ -218,6 +218,18 @@ void MoveAnalysis::analyzeLambda(ASTLambdaExpr *lambda) {
   } else {
     evalExpr(body, state);
   }
+
+  // D4: an owned parameter the body did not move on (return it, pass it by
+  // value, or place it in a literal or constructor) is released by the
+  // lambda when it returns (D3-R27). Record it so code generation frees it.
+  std::vector<ASTDeclNode *> stillOwned;
+  for (auto *param : lambda->getParams()) {
+    auto it = state.find(param);
+    if (it != state.end() && it->second == OwnershipState::Owned) {
+      stillOwned.push_back(param);
+    }
+  }
+  plan.lambdaAtExit[lambda] = stillOwned;
   lambdaParams.clear();
 }
 

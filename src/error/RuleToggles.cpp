@@ -51,6 +51,9 @@ const std::vector<std::string> &known() {
       "destroy-arm-binders",    // free by-value case binders at arm end
       "free-unbound-reference", // free *mk() after the read or write
       "division-check",         // divide by zero / overflow is a runtime error
+      "bounds-check",           // s[i] and s[lo:hi] check their bounds at run time
+      "range-step-check",       // a range step of 0 is a runtime error
+      "free-unnamed-sequence",  // free a sequence no variable holds after #, [i], [:]
   };
   return ids;
 }

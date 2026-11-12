@@ -56,6 +56,8 @@ POLYTESTS_DIR = SCRIPT_DIR / "polytests"
 TIMEOUT = 30  # seconds per compiled-program execution
 
 EXPECTED_ERROR_SUBSTRINGS = {
+    "seq-equal-owned-error.top":
+        "compares what it points at with '=='",
     "higher-order-borrow-conflict-error.top":
         "Cannot unify Own with Borrow",
     "recursive-function-unsupported-error.top":
@@ -337,6 +339,14 @@ def run_iotest(expected_file: Path, scratch: Path) -> TestResult:
         diff = _diff_text(actual, expected, name)
         return TestResult(name, False,
                           f"output mismatch:\n{diff}",
+                          time.monotonic() - t0)
+
+    # A run-time error (an "[error]" line) must also stop the program with a
+    # non-zero exit status; the exact diff above already shows that nothing
+    # is printed after it (Deliverable 4 run-time error tests).
+    if "[error]" in expected and r.returncode == 0:
+        return TestResult(name, False,
+                          "expected a non-zero exit status after a run-time error",
                           time.monotonic() - t0)
 
     return TestResult(name, True, duration=time.monotonic() - t0)

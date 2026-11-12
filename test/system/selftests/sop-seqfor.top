@@ -1,0 +1,53 @@
+// sop-seqfor.top: for over a borrowed sequence, copy binder, owned-element binder, empty sequence (D4-R18, D4-R19)
+rd(p) { return **p; }
+rowsum(r) { var e, a; a = 0; for (e : r) { a = a + e; } return a; }
+copies() { var s, e, acc, em;
+  s = [1, 2, 3];
+  acc = 0;
+  for (e : &s) { acc = acc * 10 + e; }
+  if (acc != 123) error 1;
+  if (#s != 3) error 2;
+  acc = 0;
+  for (e : &s) { e = e + 100;  acc = acc + e; }
+  if (acc != 306) error 3;
+  if (s[0] != 1) error 4;
+  if (s[1] != 2) error 5;
+  if (s[2] != 3) error 6;
+  if (e != 3 + 100) error 7;
+  em = s[1:1];
+  acc = 7;  e = 55;
+  for (e : &em) { acc = acc + 1; }
+  if (acc != 7) error 8;
+  if (e != 55) error 9;
+  return 0; }
+owned() { var o, q, b, acc;
+  o = [alloc 1, alloc 2, alloc 3];
+  acc = 0;
+  for (b : &o) { acc = acc * 10 + rd(b); }
+  if (acc != 123) error 10;
+  if (#o != 3) error 11;
+  if (rd(&o[0]) != 1) error 12;
+  acc = 0;
+  for (b : &o) { acc = acc + rd(b); }
+  if (acc != 6) error 13;
+  q = [alloc 9];
+  acc = 0;
+  for (b : &q) { acc = acc + rd(b); }
+  if (acc != 9) error 14;
+  return 0; }
+rows() { var m, r, e, tot, lst;
+  m = [[1, 2], [3, 4, 5], [6]];
+  tot = 0;  lst = 0;
+  for (r : &m) { tot = tot * 10 + rowsum(r); }
+  if (tot != 426) error 15;
+  if (#m != 3) error 16;
+  tot = 0;
+  for (r : &m) { for (e : r) { tot = tot + e;  lst = e; } }
+  if (tot != 21) error 17;
+  if (lst != 6) error 18;
+  return 0; }
+main() { var z;
+  z = copies();
+  z = owned();
+  z = rows();
+  return 0; }

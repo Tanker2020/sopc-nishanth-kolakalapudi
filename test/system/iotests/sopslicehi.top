@@ -1,0 +1,7 @@
+// sopslicehi: the high bound of a slice, read from argv, is checked at run time (D4-R10)
+main(hi) { var s, u;
+  s = [1, 2, 3];
+  output 1;
+  u = s[1:hi];
+  output #u;
+  return 0; }

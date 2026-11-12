@@ -1,0 +1,6 @@
+// mem-returned: a sequence returned from a function is released by the caller (D4-R24)
+mk() { return [1, 2, 3]; }
+main() { var s;
+  s = mk();
+  if (#s != 3) error 1;
+  return 0; }

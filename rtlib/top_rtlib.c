@@ -41,6 +41,32 @@ void _top_division_error(int64_t line, int64_t overflow) {
 }
 
 /*
+ * Closure records for lambdas that capture values (Deliverable 4).
+ * A lambda value is Copy: it can be copied, stored in a sequence, and
+ * returned, so no single variable owns it and generated code cannot know
+ * when the last copy dies. The runtime owns every record instead: each one
+ * is linked into a list when it is made and all are freed when _top_main
+ * returns. A record is (words) 8-byte words; a hidden header word in front
+ * holds the link.
+ */
+static int64_t *_top_closures = NULL;
+
+void *_top_closure_alloc(int64_t words) {
+  int64_t *block = calloc((size_t)words + 1, sizeof(int64_t));
+  block[0] = (int64_t)(intptr_t)_top_closures; /* link to the previous one */
+  _top_closures = block;
+  return block + 1; /* the record starts after the header */
+}
+
+static void _top_free_closures(void) {
+  while (_top_closures != NULL) {
+    int64_t *next = (int64_t *)(intptr_t)_top_closures[0];
+    free(_top_closures);
+    _top_closures = next;
+  }
+}
+
+/*
  * If the compiled program has no "main" function then one is created
  * that calls this function.
  */
@@ -72,7 +98,9 @@ int main(int argc, char *argv[]) {
     _top_input_array[i] = strtoll(argv[i + 1], &eptr, 10);
   }
 
-  printf("Program output: %" PRId64 "\n", _top_main());
+  int64_t result = _top_main();
+  _top_free_closures();
+  printf("Program output: %" PRId64 "\n", result);
 
   return 0;
 }

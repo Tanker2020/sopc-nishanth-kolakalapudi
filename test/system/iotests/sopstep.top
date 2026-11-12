@@ -1,0 +1,7 @@
+// sopstep: a range step read from argv; zero fails, a mismatched direction runs no times (D4-R14, D4-R15)
+main(k) { var i, n;
+  n = 0;
+  output 1;
+  for (i : 0 .. 4 by k) { n = n + 1; }
+  output n;
+  return 0; }

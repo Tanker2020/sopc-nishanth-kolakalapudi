@@ -1,0 +1,62 @@
+// sop-order.top: evaluation order of literal elements, index, slice and range operands, each once (D4-R1, D4-R5, D4-R9, D4-R13)
+tick(p, v) { *p = *p * 10 + v; return v; }
+mk(p, v) { *p = *p * 10 + v; return [1, 2, 3]; }
+literal() { var c, s, s2;
+  c = 0;
+  s = [tick(&c, 1), tick(&c, 2), tick(&c, 3)];
+  if (c != 123) error 1;
+  if (s[0] != 1) error 2;
+  if (s[1] != 2) error 3;
+  if (s[2] != 3) error 4;
+  c = 0;
+  s2 = [tick(&c, 3), tick(&c, 1)];
+  if (c != 31) error 5;
+  return 0; }
+index() { var c, x;
+  c = 0;
+  x = mk(&c, 2)[tick(&c, 1)];
+  if (c != 21) error 6;
+  if (x != 2) error 7;
+  c = 0;
+  x = mk(&c, 1)[tick(&c, 2)];
+  if (c != 12) error 8;
+  if (x != 3) error 9;
+  return 0; }
+slice() { var c, u, u2, u3;
+  c = 0;
+  u = mk(&c, 3)[tick(&c, 1) : tick(&c, 3)];
+  if (c != 313) error 10;
+  if (#u != 2) error 11;
+  if (u[0] != 2) error 12;
+  c = 0;
+  u2 = mk(&c, 4)[: tick(&c, 2)];
+  if (c != 42) error 13;
+  if (#u2 != 2) error 14;
+  c = 0;
+  u3 = mk(&c, 5)[tick(&c, 1) :];
+  if (c != 51) error 15;
+  if (#u3 != 2) error 16;
+  return 0; }
+range() { var c, i, n;
+  c = 0;
+  n = 0;
+  for (i : tick(&c, 1) .. tick(&c, 7) by tick(&c, 2)) { n = n + 1; }
+  if (c != 172) error 17;
+  if (n != 3) error 18;
+  c = 0;
+  n = 0;
+  for (i : tick(&c, 1) .. tick(&c, 4)) { n = n + 1; }
+  if (c != 14) error 19;
+  if (n != 3) error 20;
+  c = 0;
+  n = 0;
+  for (i : tick(&c, 6) .. tick(&c, 1) by 0 - tick(&c, 2)) { n = n + 1; }
+  if (c != 612) error 21;
+  if (n != 3) error 22;
+  return 0; }
+main() { var z;
+  z = literal();
+  z = index();
+  z = slice();
+  z = range();
+  return 0; }

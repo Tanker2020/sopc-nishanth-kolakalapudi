@@ -33,6 +33,13 @@ class ASTReturnStmt;
 class ASTSumCtorExpr;
 class ASTVariableExpr;
 class ASTWhileStmt;
+class ASTSeqLitExpr;
+class ASTIndexExpr;
+class ASTSliceExpr;
+class ASTLengthExpr;
+class ASTRangeForStmt;
+class ASTSeqForStmt;
+class ASTLambdaExpr;
 class SemanticAnalysis;
 class TopType;
 
@@ -92,6 +99,15 @@ public:
   llvm::Value *generate(ASTSumCtorExpr  *node);
   llvm::Value *generate(ASTCaseStmt     *node);
 
+  // SOP (Deliverable 4): sequences, range/sequence loops, lambdas.
+  llvm::Value *generate(ASTSeqLitExpr   *node);
+  llvm::Value *generate(ASTIndexExpr    *node);
+  llvm::Value *generate(ASTSliceExpr    *node);
+  llvm::Value *generate(ASTLengthExpr   *node);
+  llvm::Value *generate(ASTRangeForStmt *node);
+  llvm::Value *generate(ASTSeqForStmt   *node);
+  llvm::Value *generate(ASTLambdaExpr   *node);
+
 private:
   // The context is created fresh for each top-level generate() call.
   CodeGenContext *ctx_ = nullptr;
@@ -110,6 +126,43 @@ private:
                                    CodeGenContext &ctx);
   void emitDestroyValue(llvm::Value *ptrAsInt, TopType *topType,
                         CodeGenContext &ctx);
+
+  // ---- SOP helpers (Deliverable 4) ---------------------------------------
+
+  /*! \brief Fail the program unless \p ok holds: branch to a block that
+   *  calls _top_error(-1) (which exits) and continue in a fresh block. */
+  void emitRuntimeCheck(llvm::Value *ok, const std::string &what,
+                        CodeGenContext &ctx);
+
+  /*! \brief i64 sequence value -> pointer to its first word (the length). */
+  llvm::Value *seqPtr(llvm::Value *seqInt, CodeGenContext &ctx);
+
+  /*! \brief Address of element \p idx (0-based) of the sequence at \p ptr. */
+  llvm::Value *seqElemAddr(llvm::Value *ptr, llvm::Value *idx,
+                           CodeGenContext &ctx);
+
+  /*! \brief Allocate a sequence of \p len elements (header word set). */
+  llvm::Value *emitSeqAlloc(llvm::Value *len, CodeGenContext &ctx);
+
+  /*! \brief Get or lazily generate the destroy function for a sequence type
+   *  whose elements own something: destroy each element, then the block. */
+  llvm::Function *getOrCreateSeqDestroyFn(TopType *seqType, CodeGenContext &ctx);
+
+  /*! \brief If \p expr makes a fresh owned value that no variable will hold
+   *  (a sequence literal, a slice, or a call), destroy \p value now. Used
+   *  after the value has been read by #, [i], or [lo:hi]. */
+  void freeIfTemporary(ASTExpr *expr, llvm::Value *value, CodeGenContext &ctx);
+
+  /*! \brief Declare _top_error lazily (shared with the `error` statement). */
+  llvm::Function *getErrorFn(CodeGenContext &ctx);
+
+  /*! \brief Declare _top_closure_alloc lazily (runtime-owned closures). */
+  llvm::Function *getClosureAllocFn(CodeGenContext &ctx);
+
+  /*! \brief Number of named functions (entries of _top_ftable). A function
+   *  value below this is a table index; anything else is a closure. */
+  int64_t numNamedFunctions_ = 0;
+  int lambdaCounter_ = 0;
 
   /*! \brief Get or lazily generate the recursive destroy function for a sum
    *         type, keyed by type name. Reads the tag, recursively destroys owned

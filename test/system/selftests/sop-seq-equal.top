@@ -1,0 +1,15 @@
+// sop-seq-equal.top: comparing sequences by length then elements, the sEq program from the D4 PDF (D4-R5, D4-R9, D4-R11, D4-R18, D4-R24)
+// The PDF text exactly. (*p)[i] == (*q)[i] on a generic element is judged at each call: the elements behind p must be Copy (fixed in D4).
+sEq(p, q) { var eq, i;
+  eq = #*p == #*q;
+  if (eq) { for (i : 0 .. #*p) { if (eq) { eq = (*p)[i] == (*q)[i]; } } }
+  return eq; }
+
+main() { var s, u, t, d, e;
+  s = [1, 2, 3];  u = s[:];  t = s[0:2];  d = [1, 2, 4];  e = [9, 2, 3];
+  if (sEq(&s, &u) == 0) error 1;
+  if (sEq(&s, &t)) error 2;
+  if (sEq(&t, &s)) error 3;
+  if (sEq(&s, &d)) error 4;
+  if (sEq(&s, &e)) error 5;
+  return 0; }

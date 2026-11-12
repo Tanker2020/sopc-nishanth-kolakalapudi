@@ -1,0 +1,7 @@
+// mem-nested: releasing a nested sequence releases every row, then the outer block (D4-R24)
+main() { var m, r, e, acc;
+  m = [[1, 2], [3, 4], []];
+  acc = 0;
+  for (r : &m) { for (e : r) { acc = acc + e; } }
+  if (acc != 10) error 1;
+  return 0; }

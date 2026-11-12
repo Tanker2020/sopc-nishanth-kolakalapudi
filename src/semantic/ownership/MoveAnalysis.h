@@ -83,6 +83,10 @@ public:
     /// Owned payloads a consuming match discards with `_`, destroyed when the
     /// arm is taken (never while its patterns are still being tested).
     std::set<const ASTPattern *> discardedPayloads;
+    /// D4: owned lambda parameters still owned when the lambda's body has
+    /// been evaluated. The lambda releases them when it returns (D3-R27);
+    /// code generation frees them after computing the result.
+    std::map<const ASTLambdaExpr *, std::vector<ASTDeclNode *>> lambdaAtExit;
 
     /// The kinds of destruction site, one per entry above. AtExit and
     /// AtArmEnd become destroy statements; the rest are executed by code

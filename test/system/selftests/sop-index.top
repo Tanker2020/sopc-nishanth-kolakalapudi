@@ -1,0 +1,41 @@
+// sop-index.top: reading elements, borrowing a slot and writing through it, unnamed base (D4-R5, D4-R7, D4-R8)
+mk() { return [4, 5, 6]; }
+get(p) { return *p; }
+set(p, v) { *p = v; return 0; }
+reads() { var s, i, last;
+  s = [10, 20, 30];
+  if (s[0] != 10) error 1;
+  if (s[1] != 20) error 2;
+  if (s[2] != 30) error 3;
+  last = #s - 1;
+  if (s[last] != 30) error 4;
+  i = 1;
+  if (s[i] != 20) error 5;
+  if (s[i + 1] != 30) error 6;
+  if (s[i - 1] + s[i + 1] != 40) error 7;
+  if (s[s[0] - 9] != 20) error 19;
+  return 0; }
+writes() { var s, z;
+  s = [10, 20, 30];
+  if (get(&s[1]) != 20) error 8;
+  z = set(&s[1], 99);
+  if (s[1] != 99) error 9;
+  if (s[0] != 10) error 10;
+  if (s[2] != 30) error 11;
+  z = set(&s[0], 7);
+  z = set(&s[2], 8);
+  if (s[0] + s[1] + s[2] != 114) error 12;
+  if (#s != 3) error 13;
+  return 0; }
+unnamed() {
+  if (mk()[0] != 4) error 14;
+  if (mk()[2] != 6) error 15;
+  if ([7, 8, 9][1] != 8) error 16;
+  if (mk()[1] + mk()[1] != 10) error 17;
+  if ([1][0] != 1) error 18;
+  return 0; }
+main() { var z;
+  z = reads();
+  z = writes();
+  z = unnamed();
+  return 0; }

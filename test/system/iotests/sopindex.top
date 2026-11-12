@@ -1,0 +1,7 @@
+// sopindex: an index read from argv is checked at run time (D4-R5, D4-R6)
+main(i) { var s;
+  s = [10, 20, 30];
+  output s[0];
+  output s[i];
+  output s[2];
+  return 0; }

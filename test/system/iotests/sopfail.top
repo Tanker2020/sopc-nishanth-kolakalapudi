@@ -1,0 +1,14 @@
+// sopfail: argv picks one failing operation; each stops the program at that operation (D4-R6, D4-R7, D4-R14)
+mk0() { return []; }
+set(p, v) { *p = v; return 0; }
+main(k) { var s, e, x, z, i, n;
+  s = [1, 2, 3];
+  e = mk0();
+  n = 0;
+  output 1;
+  if (k == 1) { x = s[5]; output x; }
+  if (k == 2) { x = e[0] + 1; output x; }
+  if (k == 3) { z = set(&s[3], 9); output z; }
+  if (k == 4) { for (i : 3 .. 3 by 0) { n = n + 1; } output n; }
+  output 2;
+  return 0; }

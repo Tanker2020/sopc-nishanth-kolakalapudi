@@ -19,6 +19,7 @@
 #include "TopMu.h"
 #include "TopOwningRef.h"
 #include "TopSumType.h"
+#include "TopSeq.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
@@ -122,6 +123,8 @@ CodeGenVisitor::generate(ASTProgram *program,
 
   {
     int funIndex = 0;
+    numNamedFunctions_ = static_cast<int64_t>(program->getFunctions().size());
+    lambdaCounter_ = 0;
     for (auto const &fn : program->getFunctions()) {
       ctx.functionIndex[fn->getName()] = funIndex++;
 
@@ -309,6 +312,36 @@ llvm::Value *CodeGenVisitor::dispatch(ASTNode *node) {
       return false;
     }
     bool visit(ASTCaseStmt *n) override {
+      result = codegen_.generate(n);
+      return false;
+    }
+    // SOP (Deliverable 4). Without these, the default visitor would walk
+    // into the node's children and return the last child's value.
+    bool visit(ASTSeqLitExpr *n) override {
+      result = codegen_.generate(n);
+      return false;
+    }
+    bool visit(ASTIndexExpr *n) override {
+      result = codegen_.generate(n);
+      return false;
+    }
+    bool visit(ASTSliceExpr *n) override {
+      result = codegen_.generate(n);
+      return false;
+    }
+    bool visit(ASTLengthExpr *n) override {
+      result = codegen_.generate(n);
+      return false;
+    }
+    bool visit(ASTRangeForStmt *n) override {
+      result = codegen_.generate(n);
+      return false;
+    }
+    bool visit(ASTSeqForStmt *n) override {
+      result = codegen_.generate(n);
+      return false;
+    }
+    bool visit(ASTLambdaExpr *n) override {
       result = codegen_.generate(n);
       return false;
     }
@@ -571,21 +604,11 @@ llvm::Value *CodeGenVisitor::generate(ASTFunAppExpr *node) {
   auto *zeroV =
       llvm::ConstantInt::get(llvm::Type::getInt64Ty(ctx.llvmContext), 0);
 
-  std::vector<llvm::Value *> indices;
-  indices.push_back(zeroV);
-  indices.push_back(funVal);
+  auto *i64Ty = llvm::Type::getInt64Ty(ctx.llvmContext);
+  auto *ptrTy = llvm::PointerType::get(ctx.llvmContext, 0);
 
-  auto *gep = ctx.irBuilder.CreateInBoundsGEP(
-      ctx.topFunctionTable->getValueType(), ctx.topFunctionTable, indices,
-      "function.table.slot");
-
-  auto *functionPointer = ctx.irBuilder.CreateLoad(
-      llvm::PointerType::get(ctx.llvmContext, 0), gep, "function.ptr");
-
-  std::vector<llvm::Type *> actualTypes(node->getActuals().size(),
-                                        llvm::Type::getInt64Ty(ctx.llvmContext));
-  auto *funType = llvm::FunctionType::get(llvm::Type::getInt64Ty(ctx.llvmContext),
-                                          actualTypes, false);
+  std::vector<llvm::Type *> actualTypes(node->getActuals().size(), i64Ty);
+  auto *funType = llvm::FunctionType::get(i64Ty, actualTypes, false);
 
   std::vector<llvm::Value *> argsV;
   for (auto const arg : node->getActuals()) {
@@ -597,8 +620,59 @@ llvm::Value *CodeGenVisitor::generate(ASTFunAppExpr *node) {
     argsV.push_back(argVal);
   }
 
-  return ctx.irBuilder.CreateCall(funType, functionPointer, argsV,
-                                  "call.result");
+  // A call through _top_ftable: funVal is a named function's index.
+  auto emitTableCall = [&](llvm::Value *index) -> llvm::Value * {
+    auto *gep = ctx.irBuilder.CreateInBoundsGEP(
+        ctx.topFunctionTable->getValueType(), ctx.topFunctionTable,
+        {zeroV, index}, "function.table.slot");
+    auto *functionPointer =
+        ctx.irBuilder.CreateLoad(ptrTy, gep, "function.ptr");
+    return ctx.irBuilder.CreateCall(funType, functionPointer, argsV,
+                                    "call.result");
+  };
+
+  // Calling a function by its name: the index is a constant (TOP's path).
+  if (llvm::isa<llvm::ConstantInt>(funVal)) {
+    return emitTableCall(funVal);
+  }
+
+  // D4: calling a function VALUE, which is either a named function's index
+  // or the address of a lambda's closure record. An index is below the
+  // number of named functions; an address never is.
+  llvm::Function *TheFunction = ctx.irBuilder.GetInsertBlock()->getParent();
+  std::string n = std::to_string(++ctx.labelNum);
+  auto *tableBB =
+      llvm::BasicBlock::Create(ctx.llvmContext, "call.named" + n, TheFunction);
+  auto *closureBB =
+      llvm::BasicBlock::Create(ctx.llvmContext, "call.lambda" + n, TheFunction);
+  auto *joinBB =
+      llvm::BasicBlock::Create(ctx.llvmContext, "call.join" + n, TheFunction);
+  auto *isIndex = ctx.irBuilder.CreateICmpULT(
+      funVal, llvm::ConstantInt::get(i64Ty, numNamedFunctions_), "call.isnamed");
+  ctx.irBuilder.CreateCondBr(isIndex, tableBB, closureBB);
+
+  ctx.irBuilder.SetInsertPoint(tableBB);
+  auto *namedResult = emitTableCall(funVal);
+  ctx.irBuilder.CreateBr(joinBB);
+
+  // Lambda: word 0 of the record is the code; the record itself is passed
+  // as the hidden first argument (env) so the code can read its captures.
+  ctx.irBuilder.SetInsertPoint(closureBB);
+  auto *record = ctx.irBuilder.CreateIntToPtr(funVal, ptrTy, "closure.ptr");
+  auto *code = ctx.irBuilder.CreateLoad(ptrTy, record, "closure.code");
+  std::vector<llvm::Type *> lambdaTypes(argsV.size() + 1, i64Ty);
+  std::vector<llvm::Value *> lambdaArgs{funVal};
+  lambdaArgs.insert(lambdaArgs.end(), argsV.begin(), argsV.end());
+  auto *lambdaResult = ctx.irBuilder.CreateCall(
+      llvm::FunctionType::get(i64Ty, lambdaTypes, false), code, lambdaArgs,
+      "call.lambda.result");
+  ctx.irBuilder.CreateBr(joinBB);
+
+  ctx.irBuilder.SetInsertPoint(joinBB);
+  auto *phi = ctx.irBuilder.CreatePHI(i64Ty, 2, "call.result");
+  phi->addIncoming(namedResult, tableBB);
+  phi->addIncoming(lambdaResult, closureBB);
+  return phi;
 }
 
 llvm::Value *CodeGenVisitor::generate(ASTAllocExpr *node) {
@@ -1025,7 +1099,17 @@ void CodeGenVisitor::emitDestroyValue(llvm::Value *ptrAsInt, TopType *topType,
     return;
   }
 
-  // Owning reference (own&T): free the pointer itself.
+  // D4: a sequence. Elements that own something are destroyed first, by a
+  // per-type destroy function; a sequence of Copy elements is one block.
+  if (auto *seq = dynamic_cast<TopSeq *>(topType)) {
+    if (OwnershipClassifier::classifyType(seq->getElementType().get()) ==
+        OwnershipClass::Own) {
+      ctx.irBuilder.CreateCall(getOrCreateSeqDestroyFn(seq, ctx), {ptrAsInt});
+      return;
+    }
+  }
+
+  // Owning reference (own&T), or a sequence of Copy elements: free the block.
   auto *ptrTy = llvm::PointerType::get(ctx.llvmContext, 0);
   auto *ptr = ctx.irBuilder.CreateIntToPtr(ptrAsInt, ptrTy, "destroyPtr");
   ctx.irBuilder.CreateCall(ctx.freeFun, {ptr});
