@@ -1,0 +1,115 @@
+\documentclass[10pt]{article}
+\usepackage[letterpaper,hmargin=0.45in,vmargin=0.35in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\setlist{nosep,leftmargin=1.2em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{1.5pt}
+\pagestyle{empty}
+\lstset{basicstyle=\ttfamily\scriptsize,columns=fullflexible,keepspaces=true,
+  frame=single,framesep=1pt,xleftmargin=2pt,xrightmargin=2pt,aboveskip=1pt,belowskip=1pt,
+  commentstyle=\color{black!60}\itshape,morecomment=[l]{//}}
+\newcommand{\sect}[1]{\par\vspace{1pt}\textbf{#1}\enspace}
+\newcommand{\cc}[1]{\texttt{#1}}
+
+\begin{document}
+\small
+\textbf{\large PROPOSAL-D5 (revised): Ownership-Informed Bounds-Check Elimination}\hfill CS 4620 \\
+Nishanth Kolakalapudi \hfill Direction: \emph{Language-informed optimization} (Integrated)
+
+\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\textbf{Revised after feedback (11/19).} T2 is now \emph{stable-sequence hoisting}: local, sound by the same facts as T1, and in my prototype
+it unlocks the same vectorization as the alias tags. Those tags become an optional T3, attempted last and only behind a run-time tag checker that makes a wrong tag fail loudly.}}
+
+\sect{1. Goal and motivation.}
+Every \cc{s[i]} and \cc{\&s[i]} loads the length, compares, and branches to \cc{\_top\_error}, and every read through a borrowed sequence reloads an
+\cc{i64} handle after any store. \cc{topc} knows facts LLVM cannot reliably infer from that IR: a range counter stays in \cc{[lo, hi)} (D4-R15--R17),
+a sequence's length is fixed, and nothing can replace the sequence a variable names while a loop that never writes that variable runs.
+Doubling a borrowed sequence of run-time length through \cc{\&(*q)[i]}, LLVM~22 at \cc{-O3} keeps every check, reloads \cc{*q} every iteration, and
+reports ``loop not vectorized.'' With T1 and T2 applied by hand (function not inlined), LLVM vectorizes it (width 2, interleave 2); with T1 alone it does not.
+
+\sect{2. What changes.} The language and the accepted programs are unchanged; only the generated code differs.\\
+\textbf{T1: bounds-check elimination.}
+\emph{Pattern:} \cc{b[i]} or \cc{\&b[i]} in the body of \cc{for (i : lo .. \#b)} (optionally \cc{by k}), where \cc{b} is a variable \cc{s} or \cc{*p}.
+\emph{Legal when} (a)~\cc{lo} is an integer literal $\ge 0$, and \cc{k}, if written, is a positive integer literal; (b)~the index is exactly the binder \cc{i};
+(c)~nothing in the body writes the declaration of \cc{i}, \cc{s}, or \cc{p}. That rules out an assignment, a nested \cc{for} binder, and a borrow of the whole
+variable (\cc{\&i}, \cc{\&s}, \cc{\&p}); \cc{\&b[i]} itself is allowed.
+\emph{Withheld for} any other index (\cc{i+1}), bound (\cc{\#b+1}, \cc{\#t}), or step, any write ruled out by (c), and accesses inside a lambda.
+\emph{Trusts:} symbol resolution; the ownership rules (a borrow is only a call argument or \cc{for} iterable; no owned value is overwritten or moved out
+through a borrow, so no callee replaces \cc{b}'s sequence); move analysis; D4-R13, R15--R17 (the counter ranges over \cc{[lo, hi)}, stops before overflow).
+\emph{How:} semantic analysis records each proven access and its reason. Code generation tags the check's branch \cc{!sop.bce}. A custom LLVM pass,
+\textbf{SOPBoundsCheckElim}, runs first in the pipeline and folds each tagged branch.\\
+\textbf{T2: stable-sequence hoisting.}
+\emph{Pattern:} each base \cc{b} (a variable \cc{s} or \cc{*p}) of \cc{b[e]}, \cc{\&b[e]}, or \cc{\#b} in the body of a range loop.
+\emph{Legal when} rule (c) holds for \cc{b}'s variable alone; the index and bounds do not matter. Code generation then reads \cc{b}'s handle once, before the loop,
+and every access in the body uses it. When \cc{b} is also the bound's sequence, \cc{\#b} in the body reuses the bound.
+\emph{Legal because} the slot holding the handle changes only by writing the variable (excluded) or by writing through a borrow of it, and no borrow can
+overwrite or move an owned value. Only the handle and the already computed bound are reused, so a loop that runs zero times reads nothing new.
+\emph{Withheld for} a body that assigns, rebinds, or borrows whole \cc{b}'s variable, and for accesses inside a lambda. \emph{Trusts:} the same facts as T1.\\
+\textbf{T3 (optional): ownership alias classes.} These are the original TBAA classes (\emph{length}, \emph{Own}, \emph{Copy}), behind \cc{-{}-sop-tbaa}. I keep them only
+if a tag checker, which records each tagged address's class and aborts when one address is reached under two classes, passes every suite.\\
+\textbf{Pipeline and inspection.} The minimal pass list becomes LLVM's standard \cc{O2} pipeline (expected; not counted as a transformation).
+\cc{-{}-do} disables all optimization, \cc{-{}-no-sop-opt} runs the standard pipeline alone, and the default adds T1 and T2. \cc{-{}-pbounds} lists
+every index access as \emph{removed: fact} or \emph{kept: reason}, and every hoisted base.
+\textbf{SOPCheckCounter}, a second custom pass, runs last under \cc{-{}-count-checks}. It counts each surviving index check as it runs, and the
+runtime prints the total to stderr at exit. Timing builds are never instrumented.
+\textbf{Must stay the same:} output, exit codes, and run-time failures (with the same message), ownership transfer, and exactly-once release, for
+the TOP, SOP, and memory suites under all three builds.
+
+\noindent\begin{minipage}[t]{0.49\linewidth}
+\begin{lstlisting}
+set(p, v) { *p = v; return 0; }
+dbl(q) {   // T1 removes both checks; T2 reads the
+  var i, r;  //   handle *q once, before the loop
+  for (i : 0 .. #*q) { r = set(&(*q)[i], (*q)[i] * 2); }
+  return 0; }
+\end{lstlisting}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}
+\begin{lstlisting}
+pairs(q) {   // near miss: the index is i + 1, so the
+  var i, t;  //   check is kept; on [1,2,3] it still fails
+  t = 0;     //   with exit 255
+  for (i : 0 .. #*q) { t = t + (*q)[i + 1]; }
+  return t; }
+\end{lstlisting}
+\end{minipage}
+
+\sect{3. Claim.}
+A check on \cc{b[i]} is removed only where $0 \le \cc{i} < \cc{\#b}$ holds at every execution of the access, and a handle is reused across a loop only where
+nothing in the loop can change which sequence \cc{b} names. So every optimized program behaves exactly as its unoptimized build, failures included.
+
+\sect{4. Phases affected.}
+Semantic analysis (a new bounds-fact analysis that reads symbol and ownership results); code generation (\cc{!sop.bce} tags, hoisted handles);
+optimizer (\cc{O2} pipeline, SOPBoundsCheckElim, SOPCheckCounter); runtime (counter report); driver (flags). Parser and AST unchanged.
+
+\sect{5. Test plan.} An Integrated coverage matrix in \cc{REQUIREMENTS5.md} maps every legality condition, near miss, and interaction to its tests.
+IR tests use fixed fixtures with opaque borrowed input, each first checked to keep its baseline checks and handle reload under plain \cc{O2}.
+\begin{enumerate}
+\item \emph{Inspection (T1):} \cc{-{}-pbounds} names the fact for \cc{dbl}'s checks. They are present under \cc{-{}-no-sop-opt} and absent by default.
+\item \emph{IR (T2):} \cc{*q} is loaded once before the loop by default, and on every iteration under \cc{-{}-no-sop-opt}.
+\item \emph{Run time:} where checks survive \cc{O2}, \cc{-{}-count-checks} reports one per iteration without T1 and 0 with it; output is identical.
+\item \emph{Near miss (negative, T1):} \cc{pairs} keeps its check and still fails on its last iteration (same message, exit 255).
+\item \emph{Near misses (negative, T1):} bound \cc{\#s+1} or \cc{\#t}; \cc{s = t}, \cc{p = q}, \cc{bump(\&i)}, or a nested \cc{for} rebinding \cc{q} or \cc{i}; a variable step: checks kept.
+\item \emph{Near misses (negative, T2):} a body that rebinds \cc{p} or \cc{s} is not hoisted and reads the new sequence; \cc{f(\&x, \&x)} matches the unoptimized result.
+\item \emph{Existing TOP feature:} the body applies a function value to \cc{(*q)[i]}. The check is removed and the result is unchanged.
+\item \emph{Regression and units:} \cc{bin/runtests.sh} and the D4 memory tests match under all three builds; Catch2 unit tests cover each pattern.
+\item \emph{Benchmarks:} a script compares the three builds (time, executed checks, vector instructions); the writeup explains non-improvements.
+\end{enumerate}
+
+\sect{6. Risks and non-goals.}
+\emph{Risks:} Inlining can give T1 alone the win, so T2's benefit shows only in functions that take borrowed sequences and are not inlined; the benchmarks
+report both. arm64 has two \cc{i64} lanes, so I claim check removal and hoisting, and vectorization only as observed. If the counter cannot recognize
+checks that \cc{O2} reshaped, index failures go through a dedicated runtime entry with identical behavior. SOP has no general sequence builder, so benchmarks use
+generated literals, run-time-sized slices, and repetition.
+\emph{Non-goals:} downward, variable-step, or non-literal-lower-bound loops; relating two sequences' lengths (\cc{b[i]} under bound \cc{\#a});
+hoisting a length the loop has not already read; slice checks; loop versioning; devirtualization; any language change.
+
+\sect{7. Size.}
+Integrated: about 1,100--1,600 lines with tests, less than my D3 (about 4,700) and D4 (about 2,800); the difficulty is soundness, not volume.
+Milestones: T1, then T2 with its near misses, then the counter, benchmarks, and writeup; T3 only if time remains.
+
+\end{document}

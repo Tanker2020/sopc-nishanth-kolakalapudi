@@ -139,6 +139,38 @@ llvm::Function *CodeGenVisitor::getErrorFn(CodeGenContext &ctx) {
   return ctx.errorIntrinsic;
 }
 
+llvm::Function *CodeGenVisitor::getBoundsErrorFn(CodeGenContext &ctx) {
+  // D5-R14: i64 _top_bounds_error(i64), declared exactly like _top_error so a
+  // --count-checks build optimizes the same way. SOPCheckCounter finds the
+  // index checks that survive optimization by this callee.
+  if (auto *f = ctx.module->getFunction("_top_bounds_error"))
+    return f;
+  auto *i64Ty = llvm::Type::getInt64Ty(ctx.llvmContext);
+  auto *FT = llvm::FunctionType::get(i64Ty, {i64Ty}, false);
+  return llvm::Function::Create(FT, llvm::Function::ExternalLinkage,
+                                "_top_bounds_error", ctx.module.get());
+}
+
+llvm::Value *CodeGenVisitor::hoistedHandleFor(ASTExpr *base) {
+  if (hoistedHandle_.empty())
+    return nullptr;
+  auto key = BoundsFacts::baseKey(base, semanticAnalysis_->getSymbolTable());
+  if (!key)
+    return nullptr;
+  auto it = hoistedHandle_.find(*key);
+  return it == hoistedHandle_.end() ? nullptr : it->second;
+}
+
+llvm::Value *CodeGenVisitor::hoistedLengthFor(ASTExpr *base) {
+  if (hoistedLength_.empty())
+    return nullptr;
+  auto key = BoundsFacts::baseKey(base, semanticAnalysis_->getSymbolTable());
+  if (!key)
+    return nullptr;
+  auto it = hoistedLength_.find(*key);
+  return it == hoistedLength_.end() ? nullptr : it->second;
+}
+
 llvm::Function *CodeGenVisitor::getClosureAllocFn(CodeGenContext &ctx) {
   // ptr _top_closure_alloc(i64 words) -- in rtlib/top_rtlib.c.
   if (auto *f = ctx.module->getFunction("_top_closure_alloc"))
@@ -150,8 +182,10 @@ llvm::Function *CodeGenVisitor::getClosureAllocFn(CodeGenContext &ctx) {
                                 "_top_closure_alloc", ctx.module.get());
 }
 
-void CodeGenVisitor::emitRuntimeCheck(llvm::Value *ok, const std::string &what,
-                                      CodeGenContext &ctx) {
+llvm::BranchInst *CodeGenVisitor::emitRuntimeCheck(llvm::Value *ok,
+                                                   const std::string &what,
+                                                   CodeGenContext &ctx,
+                                                   llvm::Function *failFn) {
   // Same shape as the division check:
   //   br ok, what.ok, what.fail
   //   what.fail:  call _top_error(-1) ; unreachable    (exits with 255)
@@ -160,13 +194,14 @@ void CodeGenVisitor::emitRuntimeCheck(llvm::Value *ok, const std::string &what,
   llvm::Function *fn = b.GetInsertBlock()->getParent();
   auto *failBB = llvm::BasicBlock::Create(ctx.llvmContext, what + ".fail", fn);
   auto *okBB = llvm::BasicBlock::Create(ctx.llvmContext, what + ".ok", fn);
-  b.CreateCondBr(ok, okBB, failBB);
+  auto *branch = b.CreateCondBr(ok, okBB, failBB);
 
   b.SetInsertPoint(failBB);
-  b.CreateCall(getErrorFn(ctx), {i64c(-1, ctx)});
+  b.CreateCall(failFn != nullptr ? failFn : getErrorFn(ctx), {i64c(-1, ctx)});
   b.CreateUnreachable();
 
   b.SetInsertPoint(okBB);
+  return branch;
 }
 
 llvm::Value *CodeGenVisitor::seqPtr(llvm::Value *seqInt, CodeGenContext &ctx) {
@@ -291,7 +326,13 @@ llvm::Value *CodeGenVisitor::generate(ASTSeqLitExpr *node) {
 llvm::Value *CodeGenVisitor::generate(ASTLengthExpr *node) {
   LOG_S(1) << "Generating code for " << *node;
   auto &ctx = *ctx_;
-  auto *seq = asRValue(ctx, [&] { return dispatch(node->getOperand()); });
+  // D5-R10: inside a loop bounded by #b, #b is the bound already computed.
+  if (auto *len = hoistedLengthFor(node->getOperand()))
+    return len;
+  // D5-R9: a hoisted base uses the handle read before the loop.
+  llvm::Value *seq = hoistedHandleFor(node->getOperand());
+  if (seq == nullptr)
+    seq = asRValue(ctx, [&] { return dispatch(node->getOperand()); });
   auto *len = ctx.irBuilder.CreateLoad(llvm::Type::getInt64Ty(ctx.llvmContext),
                                        seqPtr(seq, ctx), "seq.len");
   freeIfTemporary(node->getOperand(), seq, ctx); // #mk(), #[1,2], #s[1:3]
@@ -309,17 +350,34 @@ llvm::Value *CodeGenVisitor::generate(ASTIndexExpr *node) {
   auto *i64Ty = llvm::Type::getInt64Ty(ctx.llvmContext);
   bool wantAddress = ctx.lValueGen;
 
-  // Base first, then index; each once.
-  auto *seq = asRValue(ctx, [&] { return dispatch(node->getBase()); });
+  // Base first, then index; each once. D5-R9: a hoisted base uses the
+  // handle read before the loop.
+  llvm::Value *seq = hoistedHandleFor(node->getBase());
+  if (seq == nullptr)
+    seq = asRValue(ctx, [&] { return dispatch(node->getBase()); });
   auto *idx = asRValue(ctx, [&] { return dispatch(node->getIndex()); });
 
   auto *p = seqPtr(seq, ctx);
   if (RuleToggles::enabled("bounds-check")) {
     // 0 <= i < n in ONE unsigned compare: a negative i, read as unsigned,
-    // is larger than any length.
-    auto *len = b.CreateLoad(i64Ty, p, "seq.len");
-    emitRuntimeCheck(b.CreateICmpULT(idx, len, "index.inbounds"), "index",
-                     ctx);
+    // is larger than any length. D5-R10: under a bound #b, n is the bound.
+    llvm::Value *len = hoistedLengthFor(node->getBase());
+    if (len == nullptr)
+      len = b.CreateLoad(i64Ty, p, "seq.len");
+    const auto &opts = semanticAnalysis_->getSOPOptOptions();
+    auto *branch = emitRuntimeCheck(
+        b.CreateICmpULT(idx, len, "index.inbounds"), "index", ctx,
+        opts.countChecks ? getBoundsErrorFn(ctx) : nullptr);
+    // D5-R13: mark a check T1 proved can never fail; SOPBoundsCheckElim
+    // removes marked branches in the default build.
+    const auto *facts = semanticAnalysis_->getBoundsFacts();
+    if (facts != nullptr && facts->isProven(node)) {
+      auto &llctx = ctx.llvmContext;
+      branch->setMetadata(
+          "sop.bce",
+          llvm::MDNode::get(llctx, llvm::MDString::get(
+                                       llctx, facts->verdictFor(node)->text)));
+    }
   }
   auto *addr = seqElemAddr(p, idx, ctx);
   if (wantAddress) {
@@ -397,6 +455,23 @@ llvm::Value *CodeGenVisitor::generate(ASTRangeForStmt *node) {
   }
   auto *up = b.CreateICmpSGT(step, i64c(0, ctx), "range.up");
 
+  // D5 T2 (D5-R9, D5-R10): read each stable base's handle once, here, after
+  // lo/hi/step. Only the handle is read -- never through it -- so a loop that
+  // runs zero times reads nothing new; the bound's length is `hi` itself.
+  std::vector<std::pair<ASTDeclNode *, bool>> hoistedHere;
+  const auto *facts = semanticAnalysis_->getBoundsFacts();
+  if (facts != nullptr && semanticAnalysis_->getSOPOptOptions().hoist) {
+    for (const auto &hoist : facts->hoistsFor(node)) {
+      if (hoistedHandle_.count(hoist.key) > 0)
+        continue; // an enclosing loop already holds it
+      hoistedHandle_[hoist.key] =
+          asRValue(ctx, [&] { return dispatch(hoist.base); });
+      if (hoist.isBoundBase)
+        hoistedLength_[hoist.key] = hi;
+      hoistedHere.push_back(hoist.key);
+    }
+  }
+
   // A hidden counter drives the loop, so the body changing the binder (or
   // the variables lo/hi came from) cannot change how many times it runs.
   auto *counter = entryAlloca(fn, "range.counter" + n, ctx);
@@ -434,6 +509,10 @@ llvm::Value *CodeGenVisitor::generate(ASTRangeForStmt *node) {
   b.CreateCondBr(b.CreateExtractValue(res, 1, "range.overflow"), exit, head);
 
   b.SetInsertPoint(exit);
+  for (const auto &key : hoistedHere) {
+    hoistedHandle_.erase(key);
+    hoistedLength_.erase(key);
+  }
   return b.CreateCall(ctx.nop);
 }
 
@@ -533,6 +612,11 @@ llvm::Value *CodeGenVisitor::generate(ASTLambdaExpr *node) {
   bool savedLValue = ctx.lValueGen;
   ctx.lValueGen = false;
   ctx.namedValues.clear();
+  // D5: hoisted handles belong to the enclosing function's loop.
+  auto savedHandles = std::move(hoistedHandle_);
+  auto savedLengths = std::move(hoistedLength_);
+  hoistedHandle_.clear();
+  hoistedLength_.clear();
 
   b.SetInsertPoint(llvm::BasicBlock::Create(ctx.llvmContext, "entry", fn));
   // Captured values: word j+1 of the closure record (word 0 is the code).
@@ -579,6 +663,8 @@ llvm::Value *CodeGenVisitor::generate(ASTLambdaExpr *node) {
   b.restoreIP(savedIP);
   ctx.namedValues = savedNames;
   ctx.lValueGen = savedLValue;
+  hoistedHandle_ = std::move(savedHandles);
+  hoistedLength_ = std::move(savedLengths);
 
   // ---- 2. The lambda's value: the address of its closure record ----
   if (caps.empty()) {

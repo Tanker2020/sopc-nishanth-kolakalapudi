@@ -9,10 +9,16 @@ class Optimizer {
 public:
   /*! \brief optimize LLVM module.
    *
-   * Apply a series of basic optimization passes to the given LLVM module.
+   * Run LLVM's standard O2 pipeline (D5-R1). With \p sop, SOPBoundsCheckElim
+   * runs first, before anything can merge the branches it looks for. With
+   * \p countChecks, SOPCheckCounter runs after everything else.
    * \param theModule an LLVM module to be optimized
    */
-  static void optimize(llvm::Module *theModule, bool asan = false);
+  static void optimize(llvm::Module *theModule, bool asan = false,
+                       bool sop = true, bool countChecks = false);
+
+  /*! \brief D5-R14: add SOPCheckCounter (also used under -do). */
+  static void instrumentCheckCounter(llvm::Module *theModule);
 
   /*! \brief Instrument every defined function with AddressSanitizer.
    *

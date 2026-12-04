@@ -1,7 +1,10 @@
 #pragma once
 
 #include "CodeGenContext.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/Value.h"
+#include <map>
+#include <utility>
 
 #include <memory>
 #include <string>
@@ -131,8 +134,9 @@ private:
 
   /*! \brief Fail the program unless \p ok holds: branch to a block that
    *  calls _top_error(-1) (which exits) and continue in a fresh block. */
-  void emitRuntimeCheck(llvm::Value *ok, const std::string &what,
-                        CodeGenContext &ctx);
+  llvm::BranchInst *emitRuntimeCheck(llvm::Value *ok, const std::string &what,
+                                     CodeGenContext &ctx,
+                                     llvm::Function *failFn = nullptr);
 
   /*! \brief i64 sequence value -> pointer to its first word (the length). */
   llvm::Value *seqPtr(llvm::Value *seqInt, CodeGenContext &ctx);
@@ -155,6 +159,20 @@ private:
 
   /*! \brief Declare _top_error lazily (shared with the `error` statement). */
   llvm::Function *getErrorFn(CodeGenContext &ctx);
+
+  /*! \brief D5: declare _top_bounds_error lazily. It behaves exactly like
+   *  _top_error; only --count-checks builds call it (D5-R14). */
+  llvm::Function *getBoundsErrorFn(CodeGenContext &ctx);
+
+  /*! \brief D5 T2 (D5-R9, D5-R10): sequence handles read once before the
+   *  innermost enclosing loop that hoists them, and the bound's length. Keyed
+   *  by the base's variable and whether it is dereferenced. */
+  std::map<std::pair<ASTDeclNode *, bool>, llvm::Value *> hoistedHandle_;
+  std::map<std::pair<ASTDeclNode *, bool>, llvm::Value *> hoistedLength_;
+
+  /*! \brief D5: the hoisted handle (and length, if any) for \p base. */
+  llvm::Value *hoistedHandleFor(ASTExpr *base);
+  llvm::Value *hoistedLengthFor(ASTExpr *base);
 
   /*! \brief Declare _top_closure_alloc lazily (runtime-owned closures). */
   llvm::Function *getClosureAllocFn(CodeGenContext &ctx);

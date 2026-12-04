@@ -1,0 +1,40 @@
+// D5-R12: the --pbounds snapshot (opt-report.top.pbounds). One example of
+// each verdict: proven, kept for each reason, hoisted, not hoisted.
+set(p, v) { *p = v; return 0; }
+bump(p) { *p = *p + 5; return 0; }
+shrink(s) { return s[0:1]; }
+
+dbl(q) {
+  var i, r;
+  for (i : 0 .. #*q) { r = set(&(*q)[i], (*q)[i] * 2); }
+  return 0;
+}
+
+addto(a, b) {
+  var i, r;
+  for (i : 0 .. #*a) { r = set(&(*a)[i], (*a)[i] + (*b)[i]); }
+  return 0;
+}
+
+swap(p, q) {
+  var i, t;
+  t = 0;
+  for (i : 0 .. #*p) { t = t + (*p)[i]; p = q; }
+  return t;
+}
+
+main(k) {
+  var s, i, r, t, g;
+  s = [1, 2, 3, 4];
+  t = s[0];
+  for (i : 1 .. #s by 2) { t = t + s[i]; }
+  for (i : 0 .. #s by k) { t = t + s[i]; }
+  for (i : -1 .. #s) { t = t + s[i]; }
+  for (i : 0 .. #s) { t = t + s[i + 1]; }
+  for (i : 0 .. #s - 1) { t = t + s[i]; }
+  for (i : 0 .. #s) { r = bump(&i); t = t + s[i]; }
+  for (i : 0 .. #s) { for (i : 0 .. 2) { t = t + i; } t = t + s[i]; }
+  for (i : 0 .. #s) { g = (p) => (*p)[i]; t = t + g(&s); }
+  for (i : 0 .. #s) { t = t + s[i]; s = shrink(s); }
+  return t;
+}

@@ -1,0 +1,25 @@
+dbl line 9: hoisted: *q; the loop does not write q
+dbl line 9: &(*q)[i] removed: i in [0, #*q); the loop writes neither i nor q
+dbl line 9: (*q)[i] removed: i in [0, #*q); the loop writes neither i nor q
+addto line 15: hoisted: *a; the loop does not write a
+addto line 15: &(*a)[i] removed: i in [0, #*a); the loop writes neither i nor a
+addto line 15: (*a)[i] removed: i in [0, #*a); the loop writes neither i nor a
+addto line 15: (*b)[i] kept: the bound is not #*b
+swap line 22: (*p)[i] kept: the loop writes p: assigns it on line 22
+main line 29: s[0] kept: not in the body of a range loop
+main line 30: hoisted: s; the loop does not write s
+main line 30: s[i] removed: i in [1, #s); the loop writes neither i nor s
+main line 31: hoisted: s; the loop does not write s
+main line 31: s[i] kept: the step is not a positive integer literal
+main line 32: hoisted: s; the loop does not write s
+main line 32: s[i] kept: the lower bound is not an integer literal >= 0
+main line 33: hoisted: s; the loop does not write s
+main line 33: s[(i+1)] kept: the index is not a loop variable
+main line 34: hoisted: s; the loop does not write s
+main line 34: s[i] kept: the bound is not #s
+main line 35: hoisted: s; the loop does not write s
+main line 35: s[i] kept: the loop writes i: borrows it whole on line 35
+main line 36: hoisted: s; the loop does not write s
+main line 36: s[i] kept: the loop writes i: rebinds it in a nested for on line 36
+main line 37: (*p)[i] kept: inside a lambda
+main line 38: s[i] kept: the loop writes s: assigns it on line 38

@@ -1,0 +1,27 @@
+// D5-R7, D5-R11 near miss: a variable declared inside the loop body (here a
+// case arm binder) is a write, so its handle is not hoisted. It does not
+// exist before the loop, and in `shadow` an outer v of the same name does.
+// A wrong hoist fails to compile `fresh`, or makes `shadow` read the outer
+// v and print 100 200 300.
+type Box = Full(v) | Empty;
+
+fresh(p) {
+  var i;
+  for (i : 0 .. 3) { case *p of { Full(v) -> output v[i]; Empty -> output 0; } }
+  return 0;
+}
+
+shadow(p) {
+  var i, v;
+  v = [100, 200, 300];
+  for (i : 0 .. #v) { case *p of { Full(v) -> output v[i]; Empty -> output 0; } }
+  return 0;
+}
+
+main() {
+  var b, r;
+  b = Full([5, 6, 7]);
+  r = fresh(&b);
+  r = shadow(&b);
+  return 0;
+}

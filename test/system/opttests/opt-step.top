@@ -1,0 +1,12 @@
+// D5-R5: a variable step is kept (with k = -1 the second loop runs down
+// from 9 and fails on s[9]), a literal step is proven, and a negative
+// literal start is kept (it fails on s[-1] in every build).
+main(k) {
+  var s, i;
+  s = [1, 2, 3, 4, 5];
+  for (i : 0 .. #s by k) { output s[i]; }
+  for (i : 9 .. #s by k) { output s[i]; }
+  for (i : 0 .. #s by 2) { output s[i]; }
+  for (i : -1 .. #s) { output s[i]; }
+  return 0;
+}

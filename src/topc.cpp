@@ -82,6 +82,28 @@ static cl::opt<std::string>
         cl::init(""), cl::cat(TOPcat));
 static cl::opt<bool> disopt("do", cl::desc("disable bitcode optimization"),
                             cl::cat(TOPcat));
+// Deliverable 5 (REQUIREMENTS5 D5-R1, D5-R12, D5-R14).
+static cl::opt<bool> noSopOpt(
+    "no-sop-opt",
+    cl::desc("run LLVM's standard O2 pipeline without the SOP optimizations"),
+    cl::cat(TOPcat));
+static cl::opt<bool> pbounds(
+    "pbounds",
+    cl::desc("print which index checks are removed and which sequence "
+             "handles are hoisted"),
+    cl::cat(TOPcat));
+// Developer-only ablation switches for the benchmarks (D5-R15).
+static cl::opt<bool> noSopBce("no-sop-bce",
+                              cl::desc("default build without T1"),
+                              cl::ReallyHidden, cl::cat(TOPcat));
+static cl::opt<bool> noSopHoist("no-sop-hoist",
+                                cl::desc("default build without T2"),
+                                cl::ReallyHidden, cl::cat(TOPcat));
+static cl::opt<bool> countChecks(
+    "count-checks",
+    cl::desc("count executed index checks and print the total to stderr "
+             "at exit"),
+    cl::cat(TOPcat));
 // Developer-only: disable ownership checks or safety mechanisms to measure
 // whether the test suites notice (test/system/soundness/adequacy.py).
 static cl::opt<std::string> unsafeDisable(
@@ -471,6 +493,7 @@ int main(int argc, char *argv[]) {
   const bool wantsCFG = pcfg.getNumOccurrences() > 0;
   const bool wantsOwnership = pownership.getValue();
   const bool wantsBorrow = pborrow.getValue();
+  const bool wantsBounds = pbounds.getValue();
   const bool wantsConstraint = constraint.getValue();
 
   const std::string astFormat = selectedFormat(past);
@@ -495,7 +518,7 @@ int main(int argc, char *argv[]) {
 
   const bool hasInspectionRequest =
       wantsSource || wantsAst || wantsSymbols || wantsTypes || wantsCallGraph ||
-      wantsCFG || wantsOwnership || wantsBorrow;
+      wantsCFG || wantsOwnership || wantsBorrow || wantsBounds;
 
   if (wantsConstraint && !hasInspectionRequest) {
     std::cerr << "topc: error: --constraint requires one of --ptype, --pcallgraph, "
@@ -538,7 +561,8 @@ int main(int argc, char *argv[]) {
 
   const bool compileFlagsRequested =
       outputfile.getNumOccurrences() > 0 || emitHrAsm.getNumOccurrences() > 0 ||
-      disopt.getNumOccurrences() > 0 || emitSan.getNumOccurrences() > 0;
+      disopt.getNumOccurrences() > 0 || emitSan.getNumOccurrences() > 0 ||
+      noSopOpt.getNumOccurrences() > 0 || countChecks.getNumOccurrences() > 0;
   const bool compileRequested = !hasInspectionRequest || compileFlagsRequested;
 
   loguru::g_preamble = false;
@@ -781,19 +805,39 @@ int main(int argc, char *argv[]) {
         }
       }
 
+      if (wantsBounds) {
+        ensureOwnershipResult();
+        BoundsFacts::build(ast.get(), symTable.get())->print(std::cout);
+      }
+
       if (compileRequested) {
         ensureOwnershipResult();
         auto analysisResults = std::make_shared<SemanticAnalysis>(
           symTable, cfgs, typeResults, callGraph, ownershipClassifier,
           functionEffectSummaries, destructionPlan);
+        // D5: T1 marks proven checks in every build; T2 and the SOP passes
+        // run only in the default build (D5-R1).
+        const bool sopOpt = !disopt && !noSopOpt;
+        analysisResults->setBoundsFacts(
+            BoundsFacts::build(ast.get(), symTable.get()));
+        SOPOptOptions sopOptions;
+        sopOptions.hoist = sopOpt && !noSopHoist;
+        sopOptions.countChecks = countChecks;
+        analysisResults->setSOPOptOptions(sopOptions);
 
         auto llvmModule = CodeGenerator::generate(ast.get(), analysisResults.get(),
                                                   sourceFile);
 
         if (!disopt) {
-          Optimizer::optimize(llvmModule.get(), emitSan);
-        } else if (emitSan) {
-          Optimizer::instrumentAddressSanitizer(llvmModule.get());
+          Optimizer::optimize(llvmModule.get(), emitSan, sopOpt && !noSopBce,
+                              countChecks);
+        } else {
+          if (countChecks) {
+            Optimizer::instrumentCheckCounter(llvmModule.get());
+          }
+          if (emitSan) {
+            Optimizer::instrumentAddressSanitizer(llvmModule.get());
+          }
         }
 
         if (emitHrAsm) {

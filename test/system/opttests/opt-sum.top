@@ -1,0 +1,15 @@
+// D5-R4, D5-R8, D5-R9: a read of a borrowed sequence in a range loop.
+// T1 proves (*q)[i]; T2 reads the handle *q once, before the loop.
+sum(q) {
+  var i, t;
+  t = 0;
+  for (i : 0 .. #*q) { t = t + (*q)[i]; }
+  return t;
+}
+
+main(n) {
+  var big, s;
+  big = [1, 2, 3, 4, 5, 6, 7, 8];
+  s = big[0:n];
+  return sum(&s);
+}

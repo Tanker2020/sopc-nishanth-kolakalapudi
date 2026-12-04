@@ -31,6 +31,23 @@ void _top_error(int64_t x) {
 }
 
 /*
+ * Deliverable 5 (REQUIREMENTS5 D5-R14): the check counter. A program built
+ * with `topc --count-checks` fails an index check by calling
+ * _top_bounds_error, which behaves exactly like _top_error. The compiler's
+ * SOPCheckCounter pass adds one to _top_bounds_checks before every index
+ * check that survived optimization, and registers the report below.
+ */
+int64_t _top_bounds_checks = 0;
+
+static void _top_report_checks(void) {
+  fprintf(stderr, "bounds checks executed: %" PRId64 "\n", _top_bounds_checks);
+}
+
+void _top_enable_check_report(void) { atexit(_top_report_checks); }
+
+void _top_bounds_error(int64_t x) { _top_error(x); }
+
+/*
  * Integer division by zero, and INT64_MIN / -1, are runtime errors in TOP.
  * Generated code checks the operands and calls this before dividing.
  */

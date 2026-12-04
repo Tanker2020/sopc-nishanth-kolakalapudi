@@ -2,10 +2,12 @@ add_executable(codegen_unit_tests)
 target_sources(codegen_unit_tests
                PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/CodegenFunctionsTest.cpp
                        ${CMAKE_CURRENT_SOURCE_DIR}/CodegenStateIsolationTest.cpp
-                       ${CMAKE_CURRENT_SOURCE_DIR}/SOPCodegenTest.cpp)
+                       ${CMAKE_CURRENT_SOURCE_DIR}/SOPCodegenTest.cpp
+                       ${CMAKE_CURRENT_SOURCE_DIR}/BoundsCheckElimTest.cpp)
 target_include_directories(
   codegen_unit_tests
-  PRIVATE ${CMAKE_SOURCE_DIR}/src/codegen/)
+  PRIVATE ${CMAKE_SOURCE_DIR}/src/codegen/
+          ${CMAKE_SOURCE_DIR}/src/optimizer/)
 target_link_libraries(
   codegen_unit_tests
   PRIVATE antlr4_static
@@ -15,6 +17,7 @@ target_link_libraries(
           frontend
           semantic
           topc_codegen
+          optimizer
           test_helpers
           topc_test_includes
           coverage_config

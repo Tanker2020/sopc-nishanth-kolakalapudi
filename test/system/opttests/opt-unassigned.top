@@ -1,0 +1,24 @@
+// D5-R10 near miss: T2 must not read through a borrow that the unoptimized
+// program never reads through. p is unassigned (0) during the first outer
+// iteration, where case 1's inner loop runs zero times and case 2's access
+// is never reached. *p is hoisted only when the bound is #*p, which has
+// already read through p, so neither inner loop hoists it.
+
+late(q, c) {
+  var p, i, k, t;
+  t = 0;
+  for (k : 0 .. 2) {
+    if (c == 1) { for (i : 0 .. k * 3) { t = t + (*p)[i]; } }
+    if (c == 2) { for (i : 0 .. 3) { if (k > 0) { t = t + (*p)[i]; } } }
+    p = q;
+  }
+  return t;
+}
+
+main(c) {
+  var s, t;
+  s = [1, 2, 3];
+  t = late(&s, c);
+  output t;
+  return 0;
+}

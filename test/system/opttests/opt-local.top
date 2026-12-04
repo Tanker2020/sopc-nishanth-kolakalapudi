@@ -1,0 +1,14 @@
+// D5-R4, D5-R5, D5-R8: a local sequence, a literal step, a non-zero start,
+// and writes through the slot borrow &s[i].
+set(p, v) { *p = v; return 0; }
+
+main(n) {
+  var big, s, i, r, t, e;
+  big = [1, 2, 3, 4, 5, 6, 7, 8];
+  s = big[0:n];
+  for (i : 0 .. #s by 2) { r = set(&s[i], s[i] + 100); }
+  t = 0;
+  for (i : 1 .. #s) { t = t + s[i]; }
+  for (e : &s) { output e; }
+  return t;
+}

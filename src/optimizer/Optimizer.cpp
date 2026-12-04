@@ -1,72 +1,98 @@
 #include "Optimizer.h"
+#include "SOPPasses.h"
 
+#include "llvm/MC/TargetRegistry.h"
 #include "llvm/Passes/PassBuilder.h"
-
-#include "llvm/Transforms/InstCombine/InstCombine.h"
+#include "llvm/Support/TargetSelect.h"
+#include "llvm/Target/TargetMachine.h"
+#include "llvm/Target/TargetOptions.h"
 #include "llvm/Transforms/Instrumentation/AddressSanitizer.h"
 #include "llvm/Transforms/Instrumentation/AddressSanitizerOptions.h"
-#include "llvm/Transforms/Scalar/GVN.h"
-#include "llvm/Transforms/Scalar/Reassociate.h"
-#include "llvm/Transforms/Scalar/SimplifyCFG.h"
-#include "llvm/Transforms/Utils/Mem2Reg.h"
 
 #include "loguru.hpp"
 
-//  Minimal optimization pass using LLVM pass managers
-void Optimizer::optimize(llvm::Module *theModule, bool asan) {
+namespace {
+
+/*! A TargetMachine for the module's triple (the host). Without one LLVM uses a
+ *  generic cost model with no vector registers, and the loop vectorizer never
+ *  fires. The CPU is "generic", as with `opt`, so results do not depend on the
+ *  machine the compiler runs on beyond its architecture. */
+std::unique_ptr<llvm::TargetMachine> targetMachineFor(llvm::Module *theModule) {
+  llvm::InitializeNativeTarget();
+  std::string error;
+  const llvm::Triple &triple = theModule->getTargetTriple();
+  const llvm::Target *target = llvm::TargetRegistry::lookupTarget(triple, error);
+  if (target == nullptr) {
+    LOG_S(1) << "No target for " << triple.str() << ": " << error;
+    return nullptr;
+  }
+  std::unique_ptr<llvm::TargetMachine> machine(target->createTargetMachine(
+      triple, "generic", "", llvm::TargetOptions(), std::nullopt));
+  if (machine != nullptr && theModule->getDataLayout().isDefault()) {
+    theModule->setDataLayout(machine->createDataLayout());
+  }
+  return machine;
+}
+
+} // namespace
+
+// D5-R1: LLVM's standard O2 pipeline. With `sop`, SOPBoundsCheckElim runs at
+// the very start, while the branches code generation marked are untouched.
+void Optimizer::optimize(llvm::Module *theModule, bool asan, bool sop,
+                         bool countChecks) {
   LOG_S(1) << "Optimizing program " << theModule->getName().str();
 
-  // New pass builder
-  llvm::PassBuilder passBuilder;
+  auto machine = targetMachineFor(theModule);
+  llvm::PassBuilder passBuilder(machine.get());
 
-  // Setting-up Analysis Managers for different granularities of optimizations
-  llvm::FunctionAnalysisManager functionAnalysisManager;
-  llvm::ModuleAnalysisManager moduleAnalysisManager;
   llvm::LoopAnalysisManager loopAnalysisManager;
+  llvm::FunctionAnalysisManager functionAnalysisManager;
   llvm::CGSCCAnalysisManager cgsccAnalysisManager;
-
-  // Registering the analysis managers with the pass builder
+  llvm::ModuleAnalysisManager moduleAnalysisManager;
   passBuilder.registerModuleAnalyses(moduleAnalysisManager);
   passBuilder.registerCGSCCAnalyses(cgsccAnalysisManager);
   passBuilder.registerFunctionAnalyses(functionAnalysisManager);
   passBuilder.registerLoopAnalyses(loopAnalysisManager);
-
-  // Cross Register Proxies so that analysis results can be reused as needed.
   passBuilder.crossRegisterProxies(loopAnalysisManager, functionAnalysisManager,
                                    cgsccAnalysisManager, moduleAnalysisManager);
 
-  // Initiating Function and Module level PassManagers
-  llvm::ModulePassManager modulePassManager;
-  llvm::FunctionPassManager functionPassManager;
+  if (sop) {
+    passBuilder.registerPipelineStartEPCallback(
+        [](llvm::ModulePassManager &mpm, llvm::OptimizationLevel) {
+          mpm.addPass(llvm::createModuleToFunctionPassAdaptor(
+              SOPBoundsCheckElimPass()));
+        });
+  }
 
-  // Adding passes to the pipeline
-
-  // Constructs SSA and is a pre-requisite for many other passes
-  functionPassManager.addPass(llvm::PromotePass());
-
-  // Instruction combine pass scans for a variety of patterns and replaces bitcodes matched with improvements.
-  functionPassManager.addPass(llvm::InstCombinePass());
-
-  // Reassociate expressions.
-  functionPassManager.addPass(llvm::ReassociatePass());
-
-  // Eliminate Common SubExpressions using the Global Value Numbering (GVN) algorithm.
-  functionPassManager.addPass(llvm::GVNPass());
-
-  // Simplify the control flow graph (deleting unreachable blocks, etc).
-  functionPassManager.addPass(llvm::SimplifyCFGPass());
-
-  // Passing the function pass manager to the modulePassManager using a function
-  // adaptor, then passing theModule to the ModulePassManager along with
-  // ModuleAnalysisManager.
-  modulePassManager.addPass(
-      createModuleToFunctionPassAdaptor(std::move(functionPassManager)));
-
+  llvm::ModulePassManager modulePassManager =
+      passBuilder.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O2);
   modulePassManager.run(*theModule, moduleAnalysisManager);
 
+  if (countChecks) {
+    instrumentCheckCounter(theModule);
+  }
   if (asan) {
     instrumentAddressSanitizer(theModule);
   }
+}
+
+// D5-R14: count the index checks left in the module. Runs after every other
+// pass, so it counts what survived this build.
+void Optimizer::instrumentCheckCounter(llvm::Module *theModule) {
+  llvm::LoopAnalysisManager loopAnalysisManager;
+  llvm::FunctionAnalysisManager functionAnalysisManager;
+  llvm::CGSCCAnalysisManager cgsccAnalysisManager;
+  llvm::ModuleAnalysisManager moduleAnalysisManager;
+  llvm::PassBuilder passBuilder;
+  passBuilder.registerModuleAnalyses(moduleAnalysisManager);
+  passBuilder.registerCGSCCAnalyses(cgsccAnalysisManager);
+  passBuilder.registerFunctionAnalyses(functionAnalysisManager);
+  passBuilder.registerLoopAnalyses(loopAnalysisManager);
+  passBuilder.crossRegisterProxies(loopAnalysisManager, functionAnalysisManager,
+                                   cgsccAnalysisManager, moduleAnalysisManager);
+  llvm::ModulePassManager modulePassManager;
+  modulePassManager.addPass(SOPCheckCounterPass());
+  modulePassManager.run(*theModule, moduleAnalysisManager);
 }
 
 void Optimizer::instrumentAddressSanitizer(llvm::Module *theModule) {

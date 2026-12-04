@@ -45,11 +45,13 @@ std::shared_ptr<SemanticAnalysis> SemanticAnalysis::analyze(ASTProgram *ast) {
   auto destructionPlan =
       std::make_shared<MoveAnalysis::DestructionPlan>(moves.destructionPlan());
   SEMANTIC_LOG(1, "pipeline") << "complete";
-  return std::make_shared<SemanticAnalysis>(symTable, intraproceduralCFGs,
-                                            typeResults, callGraph,
-                                            ownershipClassifier,
-                                            functionEffectSummaries,
-                                            destructionPlan);
+  auto result = std::make_shared<SemanticAnalysis>(symTable, intraproceduralCFGs,
+                                                   typeResults, callGraph,
+                                                   ownershipClassifier,
+                                                   functionEffectSummaries,
+                                                   destructionPlan);
+  result->setBoundsFacts(BoundsFacts::build(ast, symTable.get()));
+  return result;
 }
 
 SymbolTable *SemanticAnalysis::getSymbolTable() { return symTable.get(); };

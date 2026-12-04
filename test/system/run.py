@@ -26,6 +26,7 @@ import argparse
 import concurrent.futures
 import difflib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -51,6 +52,7 @@ RTLIB    = Path(os.environ.get("RTLIB",   str(ROOT_DIR / "build" / "rtlib")))
 
 SELFTESTS_DIR = SCRIPT_DIR / "selftests"
 IOTESTS_DIR   = SCRIPT_DIR / "iotests"
+OPTTESTS_DIR  = SCRIPT_DIR / "opttests"
 POLYTESTS_DIR = SCRIPT_DIR / "polytests"
 
 TIMEOUT = 30  # seconds per compiled-program execution
@@ -210,10 +212,21 @@ LSAN_ENV = {**os.environ, "ASAN_OPTIONS": "detect_leaks=1"}
 # not only the frees and leaks that linking with -fsanitize=address intercepts.
 SAN_FLAGS = ["--san"]
 
+# TOP/SOP build modes: flags passed to topc for each mode (see --mode).
+MODE_FLAGS = {
+    "sop":  [],
+    "std":  ["--no-sop-opt"],
+    "none": ["-do"],
+}
+
+# Additional flags for every topc compile, set from --mode in main().
+EXTRA_FLAGS = []
+
 
 def _compile(srcfile: Path, out_bc: Path,
              extra_flags: Sequence[str] = ()) -> subprocess.CompletedProcess:
-    return _run([str(TOPC)] + list(extra_flags) + [str(srcfile), "-o", str(out_bc)])
+    return _run([str(TOPC)] + list(extra_flags) + EXTRA_FLAGS
+                + [str(srcfile), "-o", str(out_bc)])
 
 
 def _macos_sysroot_flags() -> List[str]:
@@ -353,6 +366,98 @@ def run_iotest(expected_file: Path, scratch: Path) -> TestResult:
 
 
 # ---------------------------------------------------------------------------
+# Opt test (TOP/SOP build modes)
+# ---------------------------------------------------------------------------
+
+def run_opttest(expected_file: Path, scratch: Path, build: str,
+                count: bool) -> TestResult:
+    """Compile under *build*, link, run, diff stdout (and check count)."""
+    # expected_file stem: <program>-<arg>.expected  (arg may be empty)
+    # Program names may contain '-' (opt-dbl), and arguments may be negative
+    # (opt-step--1): the program is the longest prefix with a .top file.
+    stem  = expected_file.stem           # e.g. "opt-dbl-3"
+    program_name, prog_arg = stem, ""
+    for cut in range(len(stem), 0, -1):
+        if (OPTTESTS_DIR / f"{stem[:cut]}.top").exists() and (
+                cut == len(stem) or stem[cut] == "-"):
+            program_name, prog_arg = stem[:cut], stem[cut + 1:]
+            break
+
+    name = f"opttest.{stem}.{build}" + (".checks" if count else "")
+    t0   = time.monotonic()
+
+    src = OPTTESTS_DIR / f"{program_name}.top"
+    bc  = scratch / f"{program_name}.bc"
+    exe = scratch / program_name
+
+    cmd = ([str(TOPC)] + list(MODE_FLAGS[build])
+           + (["--count-checks"] if count else [])
+           + SAN_FLAGS + [str(src), "-o", str(bc)])
+    r = _run(cmd)
+    if r.returncode != 0:
+        return TestResult(name, False,
+                          f"compile failed:\n{r.stderr.strip()}",
+                          time.monotonic() - t0)
+
+    r = _link([bc, RTLIB / "top_rtlib.bc"], exe)
+    if r.returncode != 0:
+        return TestResult(name, False,
+                          f"link failed:\n{r.stderr.strip()}",
+                          time.monotonic() - t0)
+
+    try:
+        cmd = [str(exe)] + ([prog_arg] if prog_arg else [])
+        stdin_fixture = expected_file.with_suffix(".stdin")
+        stdin_text = stdin_fixture.read_text() if stdin_fixture.exists() else None
+        r = _run(cmd, timeout=TIMEOUT, env=LSAN_ENV, input_text=stdin_text)
+    except subprocess.TimeoutExpired:
+        return TestResult(name, False, "timeout", time.monotonic() - t0)
+
+    expected = expected_file.read_text()
+    actual   = r.stdout
+    if actual != expected:
+        diff = _diff_text(actual, expected, name)
+        return TestResult(name, False,
+                          f"output mismatch:\n{diff}",
+                          time.monotonic() - t0)
+
+    # A run-time error (an "[error]" line) must stop the program with status
+    # 255; any other run must exit 0. Either way the sanitizer must be quiet,
+    # so a removed check that reads out of bounds cannot pass on stdout alone.
+    want_status = 255 if "[error]" in expected else 0
+    if r.returncode != want_status:
+        return TestResult(name, False,
+                          f"exit status {r.returncode}, expected {want_status}",
+                          time.monotonic() - t0)
+    if "Sanitizer" in r.stderr:
+        return TestResult(name, False,
+                          f"sanitizer report:\n{r.stderr.strip()[:2000]}",
+                          time.monotonic() - t0)
+
+    if count:
+        expected_count: Optional[int] = None
+        for line in expected_file.with_suffix(".checks").read_text().splitlines():
+            fields = line.split()
+            if len(fields) == 2 and fields[0] == build:
+                expected_count = int(fields[1])
+                break
+        if expected_count is not None:
+            m = re.search(r"bounds checks executed: (-?\d+)", r.stderr)
+            if m is None:
+                return TestResult(name, False,
+                                  "missing 'bounds checks executed' line on stderr",
+                                  time.monotonic() - t0)
+            actual_count = int(m.group(1))
+            if actual_count != expected_count:
+                return TestResult(name, False,
+                                  f"bounds checks executed: expected "
+                                  f"{expected_count}, got {actual_count}",
+                                  time.monotonic() - t0)
+
+    return TestResult(name, True, duration=time.monotonic() - t0)
+
+
+# ---------------------------------------------------------------------------
 # Snapshot test (stdout-based inspection combinations)
 # ---------------------------------------------------------------------------
 
@@ -469,13 +574,113 @@ def run_driver_tests(scratch: Path) -> List[TestResult]:
         r = _run([str(TOPC), "--asm", str(IOTESTS_DIR / "fib.top"), "-o", str(out)])
         if r.returncode != 0:
             return f"topc --asm failed:\n{r.stderr.strip()}"
-        actual_lines   = out.read_text().splitlines(keepends=True)[3:]
-        expected_lines = (IOTESTS_DIR / "fib.top.ll").read_text().splitlines(keepends=True)[3:]
+        # The header names the file and the host (triple, data layout), so
+        # it is skipped by content, not by line count.
+        def body(text):
+            header = ("; ModuleID", "source_filename", "target ")
+            return [l for l in text.splitlines(keepends=True)
+                    if not l.startswith(header)]
+        actual_lines   = body(out.read_text())
+        expected_lines = body((IOTESTS_DIR / "fib.top.ll").read_text())
         diff = _diff_text("".join(actual_lines), "".join(expected_lines), "fib.top.ll")
         if diff:
             return f"LLVM IR mismatch:\n{diff}"
         return None
     check("driver.fib.ll", asm_explicit_output)
+
+    # -- Deliverable 5 (REQUIREMENTS5) ------------------------------------
+    def topc_asm(src, *flags):
+        out = scratch / (src.stem + "".join(f.strip("-") for f in flags) + ".ll")
+        r = _run([str(TOPC), "--asm"] + list(flags) + [str(src), "-o", str(out)])
+        if r.returncode != 0:
+            raise RuntimeError(f"topc failed:\n{r.stderr.strip()}")
+        return out.read_text()
+
+    def function_body(ir, name):
+        m = re.search(r"^define [^\n]*@" + re.escape(name) + r"\(.*?^}", ir,
+                      re.S | re.M)
+        return m.group(0) if m else ""
+
+    def d5_flags():
+        r = _run([str(TOPC), "--help"])
+        missing = [f for f in ("--no-sop-opt", "--pbounds", "--count-checks", "--do")
+                   if f not in r.stdout]
+        return f"--help does not list {missing}" if missing else None
+    check("d5.flags", d5_flags)
+
+    def d5_pbounds():
+        src = OPTTESTS_DIR / "opt-report.top"
+        r = _run([str(TOPC), "--pbounds", str(src)])
+        if r.returncode != 0:
+            return f"topc --pbounds failed:\n{r.stderr.strip()}"
+        expected = (OPTTESTS_DIR / "opt-report.top.pbounds").read_text()
+        diff = _diff_text(r.stdout, expected, "opt-report.top.pbounds")
+        return f"--pbounds mismatch:\n{diff}" if diff else None
+    check("d5.pbounds", d5_pbounds)
+
+    # D5-R8, D5-R13: the marker is in the unoptimized IR, the marked checks
+    # are gone from the default build only, and an unmarked check stays.
+    def d5_ir_bce():
+        dbl, pairs = OPTTESTS_DIR / "opt-dbl.top", OPTTESTS_DIR / "opt-pairs.top"
+        marked = len(re.findall(r"^\s*br i1 .*!sop\.bce", topc_asm(dbl, "-do"), re.M))
+        if marked != 2:
+            return f"-do: expected 2 branches marked !sop.bce in opt-dbl, got {marked}"
+        fail = "call i64 @_top_bounds_error"
+        if fail in topc_asm(dbl, "--count-checks"):
+            return "default build: a proven check in opt-dbl survived"
+        if fail not in topc_asm(dbl, "--no-sop-opt", "--count-checks"):
+            return "--no-sop-opt: opt-dbl's checks should remain"
+        if fail not in topc_asm(pairs, "--count-checks"):
+            return "default build: the unproven check in opt-pairs was removed"
+        return None
+    check("d5.ir.bce", d5_ir_bce)
+
+    # D5-R9: in the out-of-line kernel `work` (T1 off, so it stays out of
+    # line), the borrowed handle is loaded in a loop header without T2 and
+    # only outside the loops with it.
+    def d5_ir_hoist():
+        src = OPTTESTS_DIR / "opt-hoist.top"
+        def header_loads(ir):
+            blocks, count = None, 0
+            for line in function_body(ir, "work").splitlines():
+                m = re.match(r"^([A-Za-z0-9_.]+):", line)
+                if m:
+                    blocks = m.group(1)
+                elif "load i64, ptr %ptrIntVal" in line and blocks and \
+                        blocks.startswith("range.head"):
+                    count += 1
+            return count
+        without = header_loads(topc_asm(src, "--no-sop-opt"))
+        with_t2 = header_loads(topc_asm(src, "--no-sop-bce"))
+        if without == 0:
+            return "fixture no longer reloads the handle under --no-sop-opt"
+        if with_t2 != 0:
+            return f"T2: {with_t2} loads of *q remain in loop headers"
+        return None
+    check("d5.ir.hoist", d5_ir_hoist)
+
+    # D5-R14: counting changes only stderr.
+    def d5_counter_stdout_unchanged():
+        src = OPTTESTS_DIR / "opt-pairs.top"
+        runs = []
+        for flags in ([], ["--count-checks"]):
+            bc, exe = scratch / "pairs.bc", scratch / ("pairs" + str(len(flags)))
+            r = _run([str(TOPC)] + flags + [str(src), "-o", str(bc)])
+            if r.returncode != 0:
+                return f"compile failed:\n{r.stderr.strip()}"
+            r = _link([bc, RTLIB / "top_rtlib.bc"], exe)
+            if r.returncode != 0:
+                return f"link failed:\n{r.stderr.strip()}"
+            runs.append(_run([str(exe), "3"], timeout=TIMEOUT))
+        plain, counted = runs
+        if (plain.stdout, plain.returncode) != (counted.stdout, counted.returncode):
+            return "stdout or exit status changed under --count-checks"
+        if "bounds checks executed: 3" not in counted.stderr:
+            return f"expected 'bounds checks executed: 3' on stderr, got {counted.stderr!r}"
+        if "bounds checks executed" in plain.stderr:
+            return "a build without --count-checks printed a count"
+        return None
+    check("d5.counter.stdout_unchanged", d5_counter_stdout_unchanged)
 
     # -- --san instruments memory accesses, with and without -do -----------------
     def san_instruments_accesses(extra):
@@ -876,7 +1081,13 @@ def main() -> int:
     parser.add_argument("--soundness", action="store_true",
                         help="run only the ownership soundness grid "
                              "(test/system/soundness; not part of the default run)")
+    parser.add_argument("--mode", choices=["sop", "std", "none"], default="sop",
+                        help="build to run the TOP/SOP suite in: sop = default "
+                             "topc, std = topc --no-sop-opt, none = topc -do")
     args = parser.parse_args()
+
+    global EXTRA_FLAGS
+    EXTRA_FLAGS = MODE_FLAGS[args.mode]
 
     if not TOPCLANG:
         print("error: TOPCLANG env var must be set", file=sys.stderr)
@@ -910,6 +1121,19 @@ def main() -> int:
         for expected in sorted(IOTESTS_DIR.glob("*.expected")):
             d = scratch_root / f"io_{expected.stem}"; d.mkdir()
             _record(run_iotest(expected, d), all_results, args.verbose)
+
+        # ── Opt tests ─────────────────────────────────────────────────────
+        if OPTTESTS_DIR.exists():
+            for expected in sorted(OPTTESTS_DIR.glob("*.expected")):
+                for build in ("none", "std", "sop"):
+                    d = scratch_root / f"opt_{expected.stem}_{build}"; d.mkdir()
+                    _record(run_opttest(expected, d, build, False),
+                            all_results, args.verbose)
+                    if expected.with_suffix(".checks").exists():
+                        d2 = scratch_root / f"opt_{expected.stem}_{build}_count"
+                        d2.mkdir()
+                        _record(run_opttest(expected, d2, build, True),
+                                all_results, args.verbose)
 
         # ── Polytests ─────────────────────────────────────────────────────
         for src in sorted(POLYTESTS_DIR.glob("*.top")):

@@ -54,6 +54,16 @@ const std::vector<std::string> &known() {
       "bounds-check",           // s[i] and s[lo:hi] check their bounds at run time
       "range-step-check",       // a range step of 0 is a runtime error
       "free-unnamed-sequence",  // free a sequence no variable holds after #, [i], [:]
+      // Deliverable 5 legality conditions (REQUIREMENTS5): with one off, the
+      // optimizer is deliberately unsound, and some opttest must notice.
+      "d5-lower-bound",         // lo is an integer literal >= 0 (D5-R5)
+      "d5-step",                // the step is a positive literal (D5-R5)
+      "d5-index-binder",        // the index is the binder (D5-R6)
+      "d5-same-bound",          // the bound is #b of the same base (D5-R6)
+      "d5-nested-binder",       // a nested for binder is a write (D5-R7)
+      "d5-whole-borrow",        // a whole borrow &x is a write (D5-R7)
+      "d5-assign",              // an assignment x = ... is a write (D5-R7, R9)
+      "d5-declared",            // a declaration in the body is a write (D5-R7)
   };
   return ids;
 }

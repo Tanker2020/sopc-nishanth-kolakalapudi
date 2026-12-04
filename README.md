@@ -201,12 +201,15 @@ OPTIONS:
   --san                          - instrument generated IR with Address/LeakSanitizer
   --asm                          - emit human-readable LLVM assembly language
   --constraint                   - include constraint/trace details
+  --count-checks                 - count executed index checks and print the total to stderr at exit
   --do                           - disable bitcode optimization
   --log=<logfile>                - log all messages to logfile (enables --verbose 3)
+  --no-sop-opt                   - run LLVM's standard O2 pipeline without the SOP optimizations
   -o <outputfile>                - write output to <outputfile>
   --output-dir=<directory>       - output directory for graph artifacts
   --past[=<dot|ascii>]           - print source AST (default format: dot)
   --pborrow                      - print borrow validity result
+  --pbounds                      - print which index checks are removed and which sequence handles are hoisted
   --pcallgraph[=<dot|ascii>]     - print call graph result (default format: dot)
   --pcfg[=<dot|ascii>]           - print source CFG result (default format: dot)
   --pownership                   - print ownership analysis result
@@ -240,6 +243,15 @@ Locals for function main : {
 ```
 
 Set `TOPDIR` to the repository root, or run `build.sh` from within the repository (it falls back to `git rev-parse --show-toplevel`).
+
+### Optimization (Deliverable 5)
+
+The default build runs LLVM's standard `O2` pipeline plus two optimizations that use facts only `topc` knows:
+
+- **Bounds-check elimination.** Removes the check on `b[i]` when `i` is the variable of `for (i : lo .. #b)` or `for (i : lo .. #b by k)`, `lo` is an integer literal of at least 0, `k` is a positive integer literal, and the loop never writes `i` or `b`'s variable.
+- **Stable-sequence hoisting.** Reads a sequence's handle once before a range loop whose body never writes the sequence's variable.
+
+`--no-sop-opt` gives the standard pipeline alone, and `-do` turns all optimization off. `--pbounds` explains each decision, and `--count-checks` shows how many checks still run. `bin/run-d5-modes.sh` runs every suite in all three builds, `bin/run-d5-mutants.sh` checks that the tests catch an unsound optimizer, and `python3 bench/run.py` runs the benchmarks. See [REQUIREMENTS5.md](REQUIREMENTS5.md), [demo5.top](demo5.top), and [bench/results.md](bench/results.md).
 
 
 ## Working with topc

@@ -2,6 +2,7 @@
 
 #include "ASTNode.h"
 #include "ASTProgram.h"
+#include "BoundsFacts.h"
 #include "FunctionEffectSummaries.h"
 #include "MoveAnalysis.h"
 #include "OwnershipClassifier.h"
@@ -27,6 +28,10 @@ class SemanticAnalysis {
   std::shared_ptr<OwnershipClassifier> ownershipClassifier;
   std::shared_ptr<FunctionEffectSummaries> functionEffectSummaries;
   std::shared_ptr<MoveAnalysis::DestructionPlan> destructionPlan;
+  // Deliverable 5: index-check and hoisting facts, and the switches that
+  // decide which of them code generation applies.
+  std::shared_ptr<BoundsFacts> boundsFacts;
+  SOPOptOptions sopOptOptions;
 
 public:
   SemanticAnalysis(std::shared_ptr<SymbolTable> s,
@@ -47,6 +52,16 @@ public:
   const MoveAnalysis::DestructionPlan *getDestructionPlan() const {
     return destructionPlan.get();
   }
+
+  /*! \brief D5: the facts T1 and T2 use, or nullptr when not computed. */
+  const BoundsFacts *getBoundsFacts() const { return boundsFacts.get(); }
+  void setBoundsFacts(std::shared_ptr<BoundsFacts> facts) {
+    boundsFacts = std::move(facts);
+  }
+
+  /*! \brief D5: which optimizations code generation applies. */
+  const SOPOptOptions &getSOPOptOptions() const { return sopOptOptions; }
+  void setSOPOptOptions(SOPOptOptions options) { sopOptOptions = options; }
 
   /*! \fn analyze
    *  \brief Perform semantic analysis on program AST.

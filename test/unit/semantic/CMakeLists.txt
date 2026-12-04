@@ -13,6 +13,7 @@ target_sources(
           ${CMAKE_CURRENT_SOURCE_DIR}/SumTypeWeedingTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/OwnershipClassifierTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/MoveAnalysisTest.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/BoundsFactsTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/BorrowCheckerTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/BorrowComponentCheckTest.cpp
           ${CMAKE_CURRENT_SOURCE_DIR}/AliasCheckTest.cpp

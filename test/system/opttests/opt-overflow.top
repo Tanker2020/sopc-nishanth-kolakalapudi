@@ -1,0 +1,9 @@
+// D5-R5 with D4-R17: a step that would overflow stops the loop after one
+// iteration; the check is still proven.
+main() {
+  var s, i;
+  s = [1, 2, 3];
+  for (i : 0 .. #s by 9223372036854775807) { output s[i]; }
+  for (i : 1 .. #s) { output s[i]; }
+  return 0;
+}

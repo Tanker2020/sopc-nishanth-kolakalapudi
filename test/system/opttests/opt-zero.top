@@ -1,0 +1,11 @@
+// D5-R10: a loop that runs zero times reads nothing new, even when its
+// sequence was never assigned; #b in the body is the bound.
+main() {
+  var s, u, i;
+  for (i : 0 .. 0) { output s[i]; }
+  u = [1][0:0];
+  for (i : 0 .. #u) { output u[i]; }
+  s = [4, 5, 6];
+  for (i : 0 .. #s) { output #s; }
+  return 7;
+}

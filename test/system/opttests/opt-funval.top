@@ -1,0 +1,21 @@
+// D5-R4 and an existing TOP feature: a function value applied in the body
+// (its access is proven), and a lambda that indexes inside its own body
+// (that access is kept: a lambda may run after the loop).
+twice(x) { return x * 2; }
+
+applyall(f, q) {
+  var i, t;
+  t = 0;
+  for (i : 0 .. #*q) { t = t + f((*q)[i]); }
+  return t;
+}
+
+main(n) {
+  var big, s, i, t, g;
+  big = [1, 2, 3, 4, 5, 6, 7, 8];
+  s = big[0:n];
+  output applyall(twice, &s);
+  t = 0;
+  for (i : 0 .. #s) { g = (p) => (*p)[i] + i; t = t + g(&s); }
+  return t;
+}

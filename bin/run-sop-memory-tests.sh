@@ -8,6 +8,8 @@
 # free). The script exits 1 if any test fails.
 #
 #   bin/run-sop-memory-tests.sh           run the tests
+#   TOPC_FLAGS=--no-sop-opt bin/run-sop-memory-tests.sh
+#        the same, in another build (Deliverable 5: bin/run-d5-modes.sh)
 #   bin/run-sop-memory-tests.sh --prove   show the tests can fail: compile
 #        with the releases turned off (TOPC_UNSAFE_DISABLE) and expect
 #        every test that releases a sequence to report a leak.
@@ -35,7 +37,7 @@ fail=0
 for src in "${MEMTESTS}"/*.top; do
   name=$(basename "${src}" .top)
   cp "${src}" "${WORK}/${name}.top"
-  if ! (cd "${WORK}" && TOPDIR="${ROOT_DIR}" "${ROOT_DIR}/bin/build.sh" --san "${name}.top" >"${name}.build" 2>&1); then
+  if ! (cd "${WORK}" && TOPDIR="${ROOT_DIR}" "${ROOT_DIR}/bin/build.sh" --san ${TOPC_FLAGS:-} "${name}.top" >"${name}.build" 2>&1); then
     echo "FAIL ${name}: does not compile"
     sed 's/^/    /' "${WORK}/${name}.build" | head -5
     fail=$((fail + 1))

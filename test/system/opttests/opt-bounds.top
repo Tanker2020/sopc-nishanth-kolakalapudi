@@ -1,0 +1,10 @@
+// D5-R6 near misses: the bound is not #b of the indexed sequence.
+main(c) {
+  var s, t, i;
+  s = [1, 2, 3];
+  t = [1, 2, 3, 4];
+  if (c == 1) { for (i : 0 .. #s + 1) { output s[i]; } }
+  if (c == 2) { for (i : 0 .. #t) { output s[i]; } }
+  if (c == 3) { for (i : 0 .. #s) { output t[i]; } }
+  return 0;
+}

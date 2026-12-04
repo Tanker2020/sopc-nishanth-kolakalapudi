@@ -1,0 +1,20 @@
+// D5-R7, D5-R11 near misses: the body writes the base's variable, so the
+// check is kept and the handle is not hoisted. Run under --san, a wrong
+// hoist in case 1 would read the sequence shrink has already released.
+shrink(s) { return s[0:1]; }
+
+sumswap(p, q) {
+  var i, t;
+  t = 0;
+  for (i : 0 .. #*p) { t = t + (*p)[i]; output t; p = q; }
+  return t;
+}
+
+main(c) {
+  var s, u, i, r;
+  s = [1, 2, 3];
+  u = [10];
+  if (c == 1) { for (i : 0 .. #s) { output s[i]; s = shrink(s); } }
+  if (c == 2) { r = sumswap(&s, &u); }
+  return 0;
+}

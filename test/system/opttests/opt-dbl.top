@@ -1,0 +1,18 @@
+// D5-R3, D5-R8, D5-R9, D5-R14: doubling a borrowed sequence in place.
+// T1 proves &(*q)[i] and (*q)[i]; T2 reads the handle *q once.
+set(p, v) { *p = v; return 0; }
+
+dbl(q) {
+  var i, r;
+  for (i : 0 .. #*q) { r = set(&(*q)[i], (*q)[i] * 2); }
+  return 0;
+}
+
+main(n) {
+  var big, s, r, e;
+  big = [1, 2, 3, 4, 5, 6, 7, 8];
+  s = big[0:n];
+  r = dbl(&s);
+  for (e : &s) { output e; }
+  return 0;
+}
